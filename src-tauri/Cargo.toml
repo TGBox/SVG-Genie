@@ -1,0 +1,28 @@
+[package]
+name = "svg-genie"
+version = "0.3.0"
+description = "Ein schneller, schlanker SVG-Editor"
+authors = ["Daniel Rösch <daniel.roesch91@gmail.com>"]
+license = "MIT"
+edition = "2021"
+
+[lib]
+name = "svg_genie_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+serde = { version = "1", features = ["derive"] }
+resvg = "0.50.0"
+ico = "0.6.0"
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+panic = "abort"
+strip = true

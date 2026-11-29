@@ -1,0 +1,467 @@
+import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js";
+import { normalizeWithCanvas } from "./core/color";
+import { DeleteElementCommand, InsertElementCommand, SetAttributesCommand } from "./core/commands";
+import { History, type Command } from "./core/history";
+import { niceNumber, type NewShapeStyle, type ShapeSpec, type Tool } from "./core/shapes";
+import { collectStyleRules, type StyleRule } from "./core/styleResolver";
+import { blankSvgSource, stripEditorAttributes, SVG_NAMESPACE, SvgDocument } from "./core/svgDocument";
+import { symbolTransform, type SymbolDefinition } from "./core/symbols";
+import { translateTransform } from "./core/transform";
+import { drawingSize } from "./core/viewBox";
+import {
+  confirmDiscard,
+  exportIco,
+  guardWindowClose,
+  isTauri,
+  launchFile,
+  onSvgDropped,
+  openFileDialog,
+  readFile,
+  saveFileAs,
+  setWindowTitle,
+  writeFile,
+  type FileEncoding,
+  type OpenedFile,
+} from "./platform/files";
+import { Canvas, type CanvasApi, type InsertPosition } from "./ui/Canvas";
+import { IcoExportDialog } from "./ui/IcoExportDialog";
+import { LayerTree } from "./ui/LayerTree";
+import { NewFileDialog } from "./ui/NewFileDialog";
+import { PropertiesPanel } from "./ui/PropertiesPanel";
+import { SymbolPicker } from "./ui/SymbolPicker";
+
+interface Session {
+  doc: SvgDocument;
+  history: History;
+  rules: StyleRule[];
+  path: string | null;
+  name: string;
+  encoding: FileEncoding;
+}
+
+interface Status {
+  text: string;
+  kind: "info" | "error";
+}
+
+const TOOLS: readonly { tool: Tool; icon: string; label: string; key: string }[] = [
+  { tool: "select", icon: "↖", label: "Auswählen und verschieben", key: "V" },
+  { tool: "rect", icon: "▭", label: "Rechteck (Umschalt: Quadrat)", key: "R" },
+  { tool: "ellipse", icon: "◯", label: "Ellipse (Umschalt: Kreis)", key: "E" },
+  { tool: "line", icon: "╱", label: "Linie (Umschalt: 45°-Schritte)", key: "L" },
+  { tool: "text", icon: "T", label: "Text", key: "T" },
+];
+
+/** Elements that can hold drawn shapes. */
+const CONTAINERS = new Set(["svg", "g", "a"]);
+/** Subtrees that are not rendered directly; new shapes must not land there. */
+const NON_RENDERED = "defs, clipPath, mask, pattern, symbol, marker";
+
+const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+export function App() {
+  const [session, setSession] = createSignal<Session | null>(null);
+  const [selected, setSelected] = createSignal<Element | null>(null);
+  const [revision, setRevision] = createSignal(0);
+  const [status, setStatus] = createSignal<Status | null>(null);
+  const [tool, setTool] = createSignal<Tool>("select");
+  const [shapeStyle, setShapeStyle] = createSignal<NewShapeStyle>({ fill: "#4f9dff", stroke: "none", strokeWidth: 2 });
+  const [dialog, setDialog] = createSignal<"new" | "ico" | "symbols" | null>(null);
+  /** The text element just created, whose text field should get the focus. */
+  const [freshText, setFreshText] = createSignal<Element | null>(null);
+  let canvas: CanvasApi | null = null;
+
+  const bump = () => setRevision((r) => r + 1);
+  const dirty = createMemo(() => {
+    void revision();
+    return session()?.history.isDirty ?? false;
+  });
+  const history = () => session()?.history ?? null;
+  const showError = (error: unknown) => setStatus({ text: errorText(error), kind: "error" });
+  const info = (text: string) => setStatus({ text, kind: "info" });
+
+  /** A size in user units that looks reasonable for the drawing (about 1/100 of its edge). */
+  function unit(): number {
+    const root = session()?.doc.root;
+    const size = root && drawingSize(root);
+    return size ? niceNumber(Math.min(size.width, size.height) / 100) : 1;
+  }
+
+  async function load(file: OpenedFile) {
+    if (dirty() && !(await confirmDiscard("Es gibt ungespeicherte Änderungen. Verwerfen und andere Datei öffnen?"))) return false;
+    try {
+      const doc = SvgDocument.parse(file.text);
+      setSession({ doc, history: new History(), rules: collectStyleRules(doc.root), path: file.path, name: file.name, encoding: file.encoding });
+      setSelected(null);
+      setShapeStyle((s) => ({ ...s, strokeWidth: unit() }));
+      bump();
+      info(doc.preservesFormatting ? `${file.name} geöffnet` : "Hinweis: Diese Datei wird beim Speichern komplett neu formatiert.");
+      return true;
+    } catch (error) {
+      showError(error);
+      return false;
+    }
+  }
+
+  const openPath = (path: string) => readFile(path).then(load, showError);
+  const openDialog = () => openFileDialog().then((file) => file && load(file), showError);
+
+  async function createNew(width: number, height: number) {
+    setDialog(null);
+    if (await load({ path: null, name: "Unbenannt.svg", text: blankSvgSource(width, height), encoding: "utf8" })) {
+      info(`Neue Zeichenfläche ${width} × ${height}`);
+    }
+  }
+
+  async function saveAs() {
+    const s = session();
+    if (!s) return;
+    try {
+      const path = await saveFileAs(s.name, s.doc.serialize(), s.encoding);
+      if (path) setSession({ ...s, path, name: path.split(/[\\/]/).pop() ?? s.name });
+      if (path || !isTauri) {
+        s.history.markSaved();
+        bump();
+        info("Gespeichert");
+      }
+    } catch (error) {
+      showError(error);
+    }
+  }
+
+  async function save() {
+    const s = session();
+    if (!s) return;
+    if (!s.path || !isTauri) return saveAs();
+    try {
+      await writeFile(s.path, s.doc.serialize(), s.encoding);
+      s.history.markSaved();
+      bump();
+      info("Gespeichert");
+    } catch (error) {
+      showError(error);
+    }
+  }
+
+  async function runIcoExport(sizes: number[]) {
+    const s = session();
+    if (!s) return;
+    setDialog(null);
+    try {
+      const path = await exportIco(s.name.replace(/\.svg$/i, "") + ".ico", s.doc.serialize(), sizes);
+      if (path) info(`Icon exportiert: ${path}`);
+    } catch (error) {
+      showError(error);
+    }
+  }
+
+  function execute(command: Command) {
+    history()?.execute(command);
+    bump();
+  }
+
+  function afterHistoryStep(command: Command | null) {
+    if (!command) return;
+    const element = selected();
+    if (element && !element.isConnected) setSelected(null);
+    bump();
+    info(command.label);
+  }
+  const undo = () => afterHistoryStep(history()?.undo() ?? null);
+  const redo = () => afterHistoryStep(history()?.redo() ?? null);
+
+  /** New elements go into the selected group, or right above the selected element. */
+  function insertPosition(): InsertPosition | null {
+    const root = session()?.doc.root;
+    if (!root) return null;
+    const element = selected();
+    if (!element || element.closest(NON_RENDERED)) return { container: root, before: null };
+    if (CONTAINERS.has(element.localName)) return { container: element, before: null };
+    const parent = element.parentElement;
+    if (parent && CONTAINERS.has(parent.localName)) return { container: parent, before: element.nextSibling };
+    return { container: root, before: null };
+  }
+
+  function insert(element: Element, position: InsertPosition, label: string) {
+    execute(new InsertElementCommand(position.container, element, position.before, label));
+    setSelected(element);
+    info(label);
+  }
+
+  function createShape(spec: ShapeSpec, position: InsertPosition) {
+    const element = document.createElementNS(SVG_NAMESPACE, spec.tag);
+    for (const [name, value] of Object.entries(spec.attributes)) element.setAttribute(name, value);
+    if (spec.text !== undefined) element.textContent = spec.text;
+    if (spec.tag === "text") {
+      // Set before selecting, so the properties panel focuses the text field when it opens.
+      setFreshText(element);
+      setTool("select");
+    }
+    insert(element, position, `${spec.tag === "text" ? "Text" : "Form"} eingefügt`);
+  }
+
+  function insertSymbol(symbol: SymbolDefinition) {
+    setDialog(null);
+    const position = insertPosition();
+    const root = session()?.doc.root;
+    if (!position || !root || !canvas) return;
+    const center = canvas.visibleCenterIn(position.container) ?? { x: 0, y: 0 };
+    const visibleEdge = Math.min(root.getBoundingClientRect().width, root.getBoundingClientRect().height);
+    const size = niceNumber((visibleEdge / 4) * canvas.pixelSizeIn(position.container));
+    const path = document.createElementNS(SVG_NAMESPACE, "path");
+    path.setAttribute("d", symbol.path);
+    path.setAttribute("transform", symbolTransform(center.x, center.y, size));
+    path.setAttribute("fill", shapeStyle().fill === "none" ? "#000000" : shapeStyle().fill);
+    insert(path, position, `Symbol „${symbol.name}“ eingefügt`);
+  }
+
+  function moveSelected(element: Element, dx: number, dy: number) {
+    const transform = translateTransform(element.getAttribute("transform"), dx, dy);
+    execute(new SetAttributesCommand(element, new Map([["transform", transform]]), "Verschieben"));
+  }
+
+  function duplicateSelected() {
+    const element = selected();
+    const root = session()?.doc.root;
+    if (!element || !root || element === root || !element.parentElement) return;
+    const copy = element.cloneNode(true) as Element;
+    stripEditorAttributes(copy);
+    for (const withId of [copy, ...Array.from(copy.querySelectorAll("[id]"))]) withId.removeAttribute("id");
+    const offset = unit() * 2;
+    const transform = translateTransform(copy.getAttribute("transform"), offset, offset);
+    if (transform) copy.setAttribute("transform", transform);
+    insert(copy, { container: element.parentElement, before: element.nextSibling }, "Dupliziert");
+  }
+
+  function deleteSelected() {
+    const element = selected();
+    const s = session();
+    if (!element || !s) return;
+    if (element === s.doc.root) {
+      setStatus({ text: "Das Wurzelelement kann nicht gelöscht werden.", kind: "error" });
+      return;
+    }
+    setSelected(null);
+    execute(new DeleteElementCommand(element));
+  }
+
+  function toggleHidden(element: Element) {
+    element.toggleAttribute("data-sg-hidden");
+    bump();
+  }
+
+  function onKeyDown(event: KeyboardEvent) {
+    if (dialog() === "new" || dialog() === "ico") return;
+    const typing =
+      event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement || event.target instanceof HTMLTextAreaElement;
+    const key = event.key.toLowerCase();
+    if (event.ctrlKey || event.metaKey) {
+      const action =
+        key === "o" ? openDialog
+        : key === "n" ? () => setDialog("new")
+        : key === "s" && event.shiftKey ? saveAs
+        : key === "s" ? save
+        : !typing && key === "z" && event.shiftKey ? redo
+        : !typing && key === "z" ? undo
+        : !typing && key === "y" ? redo
+        : !typing && key === "d" ? duplicateSelected
+        : null;
+      if (action) {
+        event.preventDefault();
+        void action();
+      }
+      return;
+    }
+    if (typing || event.altKey) return;
+
+    const arrows: Record<string, [number, number]> = { arrowleft: [-1, 0], arrowright: [1, 0], arrowup: [0, -1], arrowdown: [0, 1] };
+    const element = selected();
+    const toolForKey = TOOLS.find((t) => t.key.toLowerCase() === key);
+    if (key in arrows && element && element !== session()?.doc.root) {
+      event.preventDefault();
+      const step = unit() * (event.shiftKey ? 10 : 1);
+      const [dx, dy] = arrows[key];
+      moveSelected(element, dx * step, dy * step);
+    } else if (toolForKey && session()) {
+      setTool(toolForKey.tool);
+    } else if (event.key === "Delete" || event.key === "Backspace") {
+      event.preventDefault();
+      deleteSelected();
+    } else if (event.key === "Escape") {
+      if (tool() !== "select") setTool("select");
+      else setSelected(null);
+    }
+  }
+
+  onMount(async () => {
+    window.addEventListener("keydown", onKeyDown);
+    onCleanup(() => window.removeEventListener("keydown", onKeyDown));
+    try {
+      await guardWindowClose(dirty);
+      const unlisten = await onSvgDropped(openPath);
+      onCleanup(unlisten);
+      const initial = await launchFile();
+      if (initial) await openPath(initial);
+    } catch (error) {
+      showError(error);
+    }
+  });
+
+  createEffect(() => {
+    const s = session();
+    void setWindowTitle(s ? `${dirty() ? "• " : ""}${s.name} – SVG-Genie` : "SVG-Genie");
+  });
+
+  // In the browser build, files arrive via HTML drag and drop instead of Tauri events.
+  async function onBrowserDrop(event: DragEvent) {
+    event.preventDefault();
+    const file = event.dataTransfer?.files[0];
+    if (!isTauri && file) await load({ path: null, name: file.name, text: await file.text(), encoding: "utf8" });
+  }
+
+  const updateStyle = (patch: Partial<NewShapeStyle>) => setShapeStyle((s) => ({ ...s, ...patch }));
+
+  return (
+    <div class="app" onDragOver={(e) => e.preventDefault()} onDrop={onBrowserDrop}>
+      <header class="toolbar">
+        <span class="brand">SVG-Genie</span>
+        <button onClick={() => setDialog("new")} title="Neue Datei (Strg+N)">Neu</button>
+        <button onClick={openDialog} title="Öffnen (Strg+O)">Öffnen</button>
+        <button onClick={save} disabled={!session()} title="Speichern (Strg+S)">Speichern</button>
+        <button onClick={saveAs} disabled={!session()} title="Speichern unter (Strg+Umschalt+S)">Speichern unter…</button>
+        <button onClick={() => setDialog("ico")} disabled={!session() || !isTauri} title={isTauri ? "Als Windows-Icon exportieren" : "Nur in der Desktop-App"}>
+          ICO-Export
+        </button>
+        <span class="separator" />
+        <button
+          onClick={undo}
+          disabled={(void revision(), !history()?.canUndo)}
+          title={`Rückgängig: ${(void revision(), history()?.nextUndo?.label ?? "")} (Strg+Z)`}
+        >
+          ↶
+        </button>
+        <button
+          onClick={redo}
+          disabled={(void revision(), !history()?.canRedo)}
+          title={`Wiederholen: ${(void revision(), history()?.nextRedo?.label ?? "")} (Strg+Y)`}
+        >
+          ↷
+        </button>
+        <span class="file-name">
+          {session()?.name ?? ""}
+          <Show when={dirty()}> •</Show>
+        </span>
+      </header>
+
+      <div class="toolstrip">
+        <For each={TOOLS}>
+          {(entry) => (
+            <button
+              class="tool"
+              classList={{ active: tool() === entry.tool }}
+              disabled={!session()}
+              title={`${entry.label} (${entry.key})`}
+              onClick={() => setTool(entry.tool)}
+            >
+              {entry.icon}
+            </button>
+          )}
+        </For>
+        <div class="symbol-anchor">
+          <button class="tool" disabled={!session()} title="Symbol einfügen" onClick={() => setDialog(dialog() === "symbols" ? null : "symbols")}>
+            ★
+          </button>
+          <Show when={dialog() === "symbols"}>
+            <SymbolPicker onPick={insertSymbol} onClose={() => setDialog(null)} />
+          </Show>
+        </div>
+        <span class="separator" />
+        <span class="muted">Neue Formen:</span>
+        <label class="style-option" title="Füllung neuer Formen">
+          <input type="checkbox" checked={shapeStyle().fill !== "none"} onChange={(e) => updateStyle({ fill: e.currentTarget.checked ? "#4f9dff" : "none" })} />
+          Füllung
+          <input
+            type="color"
+            disabled={shapeStyle().fill === "none"}
+            value={normalizeWithCanvas(shapeStyle().fill) ?? "#4f9dff"}
+            onInput={(e) => updateStyle({ fill: e.currentTarget.value })}
+          />
+        </label>
+        <label class="style-option" title="Strich neuer Formen">
+          <input type="checkbox" checked={shapeStyle().stroke !== "none"} onChange={(e) => updateStyle({ stroke: e.currentTarget.checked ? "#000000" : "none" })} />
+          Strich
+          <input
+            type="color"
+            disabled={shapeStyle().stroke === "none"}
+            value={normalizeWithCanvas(shapeStyle().stroke) ?? "#000000"}
+            onInput={(e) => updateStyle({ stroke: e.currentTarget.value })}
+          />
+        </label>
+        <label class="style-option" title="Strichdicke neuer Formen und Linien">
+          Dicke
+          <input
+            type="number"
+            min="0"
+            step="any"
+            value={shapeStyle().strokeWidth}
+            onChange={(e) => updateStyle({ strokeWidth: Math.max(0, Number(e.currentTarget.value) || 0) })}
+          />
+        </label>
+      </div>
+
+      <aside class="sidebar left">
+        <h2>Ebenen</h2>
+        <Show when={session()}>
+          {(s) => (
+            <LayerTree root={s().doc.root} selected={selected()} revision={revision()} onSelect={setSelected} onToggleHidden={toggleHidden} />
+          )}
+        </Show>
+      </aside>
+
+      <main class="canvas-area">
+        <Canvas
+          root={session()?.doc.root ?? null}
+          selected={selected()}
+          revision={revision()}
+          tool={tool()}
+          newShapeStyle={shapeStyle()}
+          insertPosition={insertPosition}
+          defaultFontSize={() => unit() * 8}
+          onSelect={setSelected}
+          onMoved={moveSelected}
+          onCreate={createShape}
+          onReady={(api) => (canvas = api)}
+        />
+      </main>
+
+      <aside class="sidebar right">
+        <h2>Eigenschaften</h2>
+        <Show when={session() && selected()} keyed fallback={<p class="hint">Ein Element im Bild oder in den Ebenen anklicken.</p>}>
+          <PropertiesPanel
+            element={selected()!}
+            root={session()!.doc.root}
+            rules={session()!.rules}
+            revision={revision()}
+            focusText={freshText() === selected()}
+            onCommand={execute}
+            onSelect={setSelected}
+            onDelete={deleteSelected}
+            onDuplicate={duplicateSelected}
+          />
+        </Show>
+      </aside>
+
+      <footer class="statusbar">
+        <span classList={{ error: status()?.kind === "error" }}>{status()?.text ?? "Bereit"}</span>
+        <span class="muted">Mausrad: Zoom · Leertaste + Ziehen: Verschieben · Pfeiltasten: Nudge · 0: Einpassen</span>
+      </footer>
+
+      <Show when={dialog() === "new"}>
+        <NewFileDialog onCreate={createNew} onClose={() => setDialog(null)} />
+      </Show>
+      <Show when={dialog() === "ico" && session()}>
+        {(s) => <IcoExportDialog svg={s().doc.serialize()} onExport={runIcoExport} onClose={() => setDialog(null)} />}
+      </Show>
+    </div>
+  );
+}
