@@ -1,2 +1,77 @@
 # SVG-Genie
-A SVG Editor.
+
+Ein schneller, schlanker SVG-Editor für die alltäglichen Handgriffe: Farben ändern, Strichdicke und Strichart anpassen, Teile löschen. Ohne Ladezeiten, ohne Werbung.
+
+## Funktionen (v0.3.0)
+
+**Bearbeiten (Stufe 1)**
+- SVG öffnen (Dialog, Drag & Drop, „Öffnen mit…“), neue Datei mit Größen-Vorlagen
+- Zoomen (Mausrad) und Verschieben (Leertaste oder mittlere Maustaste + Ziehen), `0` passt ein
+- Auswahl per Klick im Bild oder im Ebenenbaum; Klick in eine ausgewählte Gruppe verschiebt die ganze Gruppe, „↑“ wählt das übergeordnete Element
+- Füllung, Strich, Strichdicke, Strichart, Linienenden, Linienecken, Deckkraft; Herkunft jedes Werts sichtbar (Attribut, Inline-Stil, CSS-Regel, geerbt von …)
+- Verschieben per Ziehen oder Pfeiltasten (Umschalt: 10×), Duplizieren, Löschen, Ebenen nur in der Ansicht ausblenden
+- Rückgängig/Wiederholen
+
+**Zeichnen (Stufe 2)**
+- Werkzeuge Rechteck (R), Ellipse (E), Linie (L), Text (T); Umschalt erzeugt Quadrat, Kreis oder 45°-Linien
+- Neue Formen landen in der ausgewählten Gruppe bzw. direkt über dem ausgewählten Element, auch in transformierten Gruppen an der richtigen Stelle
+- Stil neuer Formen (Füllung, Strich, Dicke) in der Werkzeugleiste
+- Symbol-Bibliothek (★) mit 12 eingebauten Symbolen
+- Text: Inhalt, Schriftgröße, Schriftart, Schriftstärke; Positions- und Größenfelder für Rechteck, Kreis, Ellipse, Linie, Text
+
+**Speichern und Export**
+- **Minimaler Diff:** geänderte Attribute, geänderter Text, gelöschte und neue Elemente werden gezielt im Quelltext geändert, alles andere bleibt Byte für Byte erhalten (inkl. Kodierung UTF-8, UTF-8 mit BOM, ISO-8859-1). Nur bei umsortierten Elementen wird die Datei neu formatiert.
+- **ICO-Export** (Rust/resvg) mit wählbaren Größen von 16 bis 256 px und Vorschau
+
+## Tech-Stack
+
+- **Frontend:** TypeScript (strict), [Solid](https://www.solidjs.com/), Vite
+- **Backend:** Rust, [Tauri 2](https://tauri.app/) (Datei-I/O, Kodierung, Dialoge)
+- **Tests:** Vitest (jsdom) und `cargo test`
+- **CI/CD:** GitHub Actions
+
+## Voraussetzungen (Windows)
+
+- Node.js ≥ 22
+- Rust (stable) über [rustup](https://rustup.rs/)
+- Microsoft C++ Build Tools und WebView2 (unter Windows 10/11 meist vorhanden), siehe [Tauri-Voraussetzungen](https://tauri.app/start/prerequisites/)
+
+## Setup & Ausführung
+
+```bash
+npm install
+npm run app        # Desktop-App im Entwicklungsmodus (Tauri)
+npm run dev        # Nur die Oberfläche im Browser (ohne Dateisystem, Speichern = Download)
+npm test           # Frontend-Tests
+npm run typecheck
+npm run app:build  # Installer bauen (NSIS/MSI) inkl. Dateizuordnung für .svg
+```
+
+Rust-Tests: `cd src-tauri && cargo test`
+
+## Tastenkürzel
+
+| Kürzel | Aktion |
+| --- | --- |
+| Strg+N | Neue Datei |
+| Strg+O | Öffnen |
+| Strg+S / Strg+Umschalt+S | Speichern / Speichern unter |
+| Strg+Z / Strg+Y | Rückgängig / Wiederholen |
+| V, R, E, L, T | Auswählen, Rechteck, Ellipse, Linie, Text |
+| Pfeiltasten (Umschalt) | Element um 1 (10) Einheiten verschieben |
+| Strg+D | Duplizieren |
+| Entf | Ausgewähltes Element löschen |
+| Esc | Werkzeug beenden bzw. Auswahl aufheben |
+| 0 oder Strg+0 | Einpassen |
+
+## Aufbau
+
+```
+src/core/        Logik ohne UI: Quelltext-Map, Attribut-Patches, Dokument, Style-Resolver, Befehle, Verlauf
+src/ui/          Solid-Komponenten: Canvas, Ebenenbaum, Eigenschaften, Dialoge, Symbole
+src/platform/    Dateizugriff (Tauri bzw. Browser-Fallback)
+src-tauri/       Rust-Backend: Datei-I/O mit Kodierung, ICO-Export
+tests/fixtures/  Echte SVG-Dateien als Testkorpus
+```
+
+Das Projekt-Konzept steht im One-Pager (Roadmap: Stufe 3 Stift & Kurven, Stufe 4 Geometrie).

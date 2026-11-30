@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <!-- Abgerundetes Quadrat (rx = 96 = 3 * 32) -->
+  <rect x="0" y="0" width="512" height="512" rx="96" ry="96" fill="#0F294A" />
+
+  <!-- Polizeischild (alle Eckpunkte auf Vielfachen von 32) -->
+  <polygon points="256,64 416,96 416,256 256,448 96,256 96,96" fill="#FFC700" />
+
+  <!-- Markanter V-Winkel / Briefumschlag-Knick im Schild (96 Einheiten vertikale Stärke) -->
+  <polygon points="160,160 256,256 352,160 352,256 256,352 160,256" fill="#0F294A" />
+</svg>
