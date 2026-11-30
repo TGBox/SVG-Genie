@@ -2,7 +2,12 @@
 
 ## SemVer v0.4.0
 
-- 2026-11-30 (3397dd7): feat: first draft
+- 2026-11-30 (b3e62a4): Merge branch 'claude-home'
+- 2026-11-30 (c5fc7d0): feat: claude progression at home that might diverge from the main branch too much
+- 2026-11-30 (ef7c599): Merge pull request #2 from TGBox/develop
+- 2026-11-30 (3ea18dc): fix: fix app not loading SVG file correctly
+- 2026-11-30 (d5e5cbb): Merge pull request #1 from TGBox/develop
+- 2026-11-30 (b85fe38): feat: first draft
 
 ## SemVer v0.1.0
 

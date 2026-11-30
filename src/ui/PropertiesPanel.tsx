@@ -11,6 +11,8 @@ import {
 } from "../core/styleResolver";
 import { elementLabel } from "./labels";
 
+export type ArrangeDirection = "front" | "forward" | "backward" | "back";
+
 interface PropertiesPanelProps {
   element: Element;
   root: Element;
@@ -20,6 +22,7 @@ interface PropertiesPanelProps {
   onSelect: (element: Element) => void;
   onDelete: () => void;
   onDuplicate: () => void;
+  onArrange: (direction: ArrangeDirection) => void;
   /** Focus the text field, e.g. right after a text element was created. */
   focusText: boolean;
 }
@@ -237,6 +240,18 @@ export function PropertiesPanel(props: PropertiesPanelProps) {
         />
         <span class="value">{Math.round(Number(effectiveValue(opacity(), "opacity")) * 100)} %</span>
       </Row>
+
+      <Show when={props.element !== props.root}>
+        <div class="prop-row">
+          <label class="prop-label">Anordnen</label>
+          <div class="arrange-row">
+            <button title="Ganz nach hinten (Pos1)" onClick={() => props.onArrange("back")}>⤓</button>
+            <button title="Eine Ebene nach hinten (Bild ab)" onClick={() => props.onArrange("backward")}>↓</button>
+            <button title="Eine Ebene nach vorne (Bild auf)" onClick={() => props.onArrange("forward")}>↑</button>
+            <button title="Ganz nach vorne (Ende)" onClick={() => props.onArrange("front")}>⤒</button>
+          </div>
+        </div>
+      </Show>
 
       <div class="button-row">
         <button onClick={() => props.onDuplicate()}>

@@ -141,3 +141,32 @@ export class InsertElementCommand implements Command {
     this.element.remove();
   }
 }
+
+/** Moves an element to another place in the tree (reordering layers, regrouping). */
+export class MoveElementCommand implements Command {
+  private oldParent: Node | null = null;
+  private oldNext: Node | null = null;
+
+  constructor(
+    private readonly element: Element,
+    private readonly parent: Element,
+    /** Inserted before this node; null appends (= on top). */
+    private readonly before: Node | null,
+    readonly label = "Ebene verschieben",
+  ) {}
+
+  apply(): void {
+    this.oldParent = this.element.parentNode;
+    this.oldNext = this.element.nextSibling;
+    this.parent.insertBefore(this.element, this.before);
+  }
+
+  revert(): void {
+    this.oldParent?.insertBefore(this.element, this.oldNext);
+  }
+}
+
+/** Whether `element` may be moved into `parent` (not into itself or its own descendants). */
+export function canMoveInto(element: Element, parent: Element): boolean {
+  return element !== parent && !element.contains(parent);
+}
