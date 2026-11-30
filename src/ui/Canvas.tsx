@@ -8,6 +8,7 @@ import { shapeFromDrag, type DrawTool, type NewShapeStyle, type Point, type Shap
 import { SVG_NAMESPACE } from "../core/svgDocument";
 import { translateTransform } from "../core/transform";
 import { stageFallbackSize } from "../core/viewBox";
+import { isTextEntry } from "./keyboard";
 
 /**
  * Renders the live SVG tree inside a shadow root, so <style> blocks of the
@@ -45,7 +46,11 @@ interface CanvasProps {
   /** Fill tool: a click at `point` (root coordinates). */
   onFillAt: (point: Point) => void;
   /** A finished move of `element` by (dx, dy) in its parent's coordinates. */
-  onMoved: (element: Element, dx: number, dy: number) => void;
+  onMoved: (moves: { element: Element; dx: number; dy: number }[]) => void;
+  /** Elements inside a selection frame; `additive` (Shift) adds them to the selection. */
+  onSelectMany: (elements: Element[], additive: boolean) => void;
+  /** Pipette: the element clicked; `stroke` when Shift was held. */
+  onPick: (element: Element | null, stroke: boolean) => void;
   /** A finished resize: the attributes to set (null removes). */
   onResized: (element: Element, changes: Map<string, string | null>) => void;
   onCreate: (spec: ShapeSpec, position: InsertPosition) => void;
@@ -77,10 +82,23 @@ const CLICK_TOLERANCE = 3;
 
 type Gesture =
   | { kind: "pan"; last: Point }
-  | { kind: "move"; element: Element; parent: Element; start: Point; origin: Point; transform: string | null; moved: boolean }
+  | { kind: "move"; items: MoveItem[]; origin: Point; moved: boolean }
+  | { kind: "marquee"; origin: Point; current: Point; additive: boolean }
   | { kind: "draw"; tool: DrawTool; position: InsertPosition; start: Point; origin: Point; preview: Element; spec: ShapeSpec }
   | { kind: "freehand"; position: InsertPosition; points: Point[]; preview: Element }
   | { kind: "resize"; element: Element; parent: Element; handle: Handle; from: Box; snapshot: Map<string, string | null>; changes: Map<string, string | null> | null };
+
+/** One element being dragged: its start point and transform in its parent's coordinates. */
+interface MoveItem {
+  element: Element;
+  parent: Element;
+  start: Point;
+  transform: string | null;
+}
+
+/** Elements a selection frame can pick: drawn shapes, not groups. */
+const FRAME_SELECTABLE = "path, rect, circle, ellipse, line, polyline, polygon, text, image, use";
+const NOT_DRAWN = "defs, clipPath, mask, pattern, symbol, marker, [data-sg-hidden], [data-sg-preview]";
 
 /** Attributes a resize may change; snapshotted so the preview can be undone. */
 const RESIZE_ATTRIBUTES = ["transform", "x", "y", "width", "height", "cx", "cy", "r", "rx", "ry", "x1", "y1", "x2", "y2"];
@@ -232,26 +250,46 @@ export function Canvas(props: CanvasProps) {
     return target;
   }
 
+  function startMarquee(event: PointerEvent, additive: boolean) {
+    const point = { x: event.clientX, y: event.clientY };
+    setGesture({ kind: "marquee", origin: point, current: point, additive });
+  }
+
   function startMove(event: PointerEvent, hit: Element | null) {
-    if (event.shiftKey) {
-      if (hit) props.onSelect(hit, true);
+    if (!hit) {
+      startMarquee(event, event.shiftKey);
       return;
     }
-    const selected = props.selected;
-    // Pressing inside the selected group moves the whole group.
-    const element = hit && selected && selected !== props.root && selected.contains(hit) ? selected : hit;
-    props.onSelect(element);
-    if (!element || !element.parentElement) return;
-    const start = toUser(element.parentElement, event.clientX, event.clientY);
-    if (!start) return;
-    setGesture({
-      kind: "move",
-      element,
-      parent: element.parentElement,
-      start,
-      origin: { x: event.clientX, y: event.clientY },
-      transform: element.getAttribute("transform"),
-      moved: false,
+    if (event.shiftKey) {
+      props.onSelect(hit, true);
+      return;
+    }
+    const selection = [props.selected, ...props.extraSelected].filter((e): e is Element => e !== null && e !== props.root);
+    // Pressing on (or inside) a selected element drags the whole selection; otherwise the hit alone.
+    const grabbed = selection.find((element) => element.contains(hit));
+    if (!grabbed) props.onSelect(hit);
+    const moving = grabbed ? selection.filter((element) => !selection.some((other) => other !== element && other.contains(element))) : [hit];
+    const items: MoveItem[] = [];
+    for (const element of moving) {
+      const parent = element.parentElement;
+      const start = parent && toUser(parent, event.clientX, event.clientY);
+      if (parent && start) items.push({ element, parent, start, transform: element.getAttribute("transform") });
+    }
+    if (items.length > 0) setGesture({ kind: "move", items, origin: { x: event.clientX, y: event.clientY }, moved: false });
+  }
+
+  /** Drawn shapes whose bounding box lies completely inside the frame (client coordinates). */
+  function elementsInFrame(a: Point, b: Point): Element[] {
+    const root = props.root;
+    if (!root) return [];
+    const left = Math.min(a.x, b.x);
+    const right = Math.max(a.x, b.x);
+    const top = Math.min(a.y, b.y);
+    const bottom = Math.max(a.y, b.y);
+    return Array.from(root.querySelectorAll(FRAME_SELECTABLE)).filter((element) => {
+      if (element.closest(NOT_DRAWN)) return false;
+      const r = element.getBoundingClientRect();
+      return r.width + r.height > 0 && r.left >= left && r.right <= right && r.top >= top && r.bottom <= bottom;
     });
   }
 
@@ -394,6 +432,7 @@ export function Canvas(props: CanvasProps) {
     if (event.button !== 0 || !props.root) return;
     viewport.setPointerCapture(event.pointerId);
     if (props.tool === "select") startMove(event, hitElement(event));
+    else if (props.tool === "picker") props.onPick(hitElement(event), event.shiftKey);
     else if (props.tool === "node") props.onSelect(hitElement(event));
     else if (props.tool === "pen") penDown(event);
     else if (props.tool === "freehand") startFreehand(event);
@@ -435,13 +474,17 @@ export function Canvas(props: CanvasProps) {
       return;
     }
     const moved = Math.hypot(event.clientX - g.origin.x, event.clientY - g.origin.y) > CLICK_TOLERANCE;
-    if (g.kind === "move") {
+    if (g.kind === "marquee") {
+      setGesture({ ...g, current: { x: event.clientX, y: event.clientY } });
+    } else if (g.kind === "move") {
       if (!moved && !g.moved) return;
-      const point = toUser(g.parent, event.clientX, event.clientY);
-      if (!point) return;
-      const transform = translateTransform(g.transform, point.x - g.start.x, point.y - g.start.y);
-      if (transform === null) g.element.removeAttribute("transform");
-      else g.element.setAttribute("transform", transform);
+      for (const item of g.items) {
+        const point = toUser(item.parent, event.clientX, event.clientY);
+        if (!point) continue;
+        const transform = translateTransform(item.transform, point.x - item.start.x, point.y - item.start.y);
+        if (transform === null) item.element.removeAttribute("transform");
+        else item.element.setAttribute("transform", transform);
+      }
       g.moved = true;
       setTick((t) => t + 1);
     } else {
@@ -471,12 +514,19 @@ export function Canvas(props: CanvasProps) {
     }
     if (viewport.hasPointerCapture(event.pointerId)) viewport.releasePointerCapture(event.pointerId);
     setGesture(null);
-    if (g.kind === "move" && g.moved) {
-      // Restore, then let the app apply the move as an undoable command.
-      const now = toUser(g.parent, event.clientX, event.clientY);
-      if (g.transform === null) g.element.removeAttribute("transform");
-      else g.element.setAttribute("transform", g.transform);
-      if (now) props.onMoved(g.element, now.x - g.start.x, now.y - g.start.y);
+    if (g.kind === "marquee") {
+      const dragged = Math.hypot(event.clientX - g.origin.x, event.clientY - g.origin.y) > CLICK_TOLERANCE;
+      if (dragged) props.onSelectMany(elementsInFrame(g.origin, { x: event.clientX, y: event.clientY }), g.additive);
+      else if (!g.additive) props.onSelect(null);
+    } else if (g.kind === "move" && g.moved) {
+      // Restore, then let the app apply the move as one undoable command.
+      const moves = g.items.flatMap((item) => {
+        const now = toUser(item.parent, event.clientX, event.clientY);
+        if (item.transform === null) item.element.removeAttribute("transform");
+        else item.element.setAttribute("transform", item.transform);
+        return now ? [{ element: item.element, dx: now.x - item.start.x, dy: now.y - item.start.y }] : [];
+      });
+      props.onMoved(moves);
     } else if (g.kind === "resize") {
       restoreAttributes(g.element, g.snapshot);
       if (g.changes) props.onResized(g.element, g.changes);
@@ -519,7 +569,7 @@ export function Canvas(props: CanvasProps) {
   }
 
   const isTyping = (event: KeyboardEvent) =>
-    event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement || event.target instanceof HTMLTextAreaElement;
+    isTextEntry(event.target);
   const onKeyDown = (event: KeyboardEvent) => {
     if (isTyping(event)) return;
     if (event.code === "Space") {
@@ -571,8 +621,9 @@ export function Canvas(props: CanvasProps) {
       classList={{
         panning: gesture()?.kind === "pan",
         "space-held": spaceHeld(),
-        drawing: props.tool !== "select" && props.tool !== "node" && props.tool !== "fill" && !spaceHeld(),
+        drawing: !["select", "node", "fill", "picker"].includes(props.tool) && !spaceHeld(),
         "fill-tool": props.tool === "fill" && !spaceHeld(),
+        "picker-tool": props.tool === "picker" && !spaceHeld(),
         "text-tool": props.tool === "text" && !spaceHeld(),
       }}
       onWheel={onWheel}
@@ -593,7 +644,7 @@ export function Canvas(props: CanvasProps) {
             class="selection-box"
             style={{ left: `${rect().x}px`, top: `${rect().y}px`, width: `${rect().width}px`, height: `${rect().height}px` }}
           >
-            <Show when={props.tool === "select" && props.selected !== props.root && gesture()?.kind !== "move"}>
+            <Show when={props.tool === "select" && props.selected !== props.root && props.extraSelected.length === 0 && gesture()?.kind !== "move"}>
               <For each={HANDLES}>
                 {(handle) => (
                   <div
@@ -618,6 +669,22 @@ export function Canvas(props: CanvasProps) {
             onEdit={(d, label) => props.onPathEdited(path(), d, label)}
           />
         )}
+      </Show>
+      <Show when={gesture()?.kind === "marquee" && (gesture() as Extract<Gesture, { kind: "marquee" }>)}>
+        {(m) => {
+          const origin = () => viewport.getBoundingClientRect();
+          return (
+            <div
+              class="marquee"
+              style={{
+                left: `${Math.min(m().origin.x, m().current.x) - origin().x}px`,
+                top: `${Math.min(m().origin.y, m().current.y) - origin().y}px`,
+                width: `${Math.abs(m().current.x - m().origin.x)}px`,
+                height: `${Math.abs(m().current.y - m().origin.y)}px`,
+              }}
+            />
+          );
+        }}
       </Show>
       <For each={extraBoxes()}>
         {(rect) => (

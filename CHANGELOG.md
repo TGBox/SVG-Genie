@@ -1,8 +1,12 @@
 # Changelog
 
+## SemVer v0.7.0
+
+- 2026-11-30 (17b2dfd): feat: Farbpalette, Pipette und Mehrfachauswahl
+
 ## SemVer v0.6.0
 
-- 2026-11-30 (163ff25): feat: Geometrie – boolesche Operationen, Striche verbinden, Farbeimer (Stufe 4)
+- 2026-11-30 (81e2f91): feat: Geometrie – boolesche Operationen, Striche verbinden, Farbeimer (Stufe 4)
 
 ## SemVer v0.5.0
 

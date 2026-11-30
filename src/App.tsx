@@ -1,6 +1,16 @@
-import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show } from "solid-js";
+import { batch, createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js";
 import { normalizeWithCanvas } from "./core/color";
-import { DeleteElementCommand, InsertElementCommand, MoveElementCommand, ReplaceElementCommand, SetAttributesCommand } from "./core/commands";
+import {
+  CompositeCommand,
+  DeleteElementCommand,
+  InsertElementCommand,
+  MoveElementCommand,
+  ReplaceElementCommand,
+  SetAttributesCommand,
+  SetPropertyCommand,
+} from "./core/commands";
+import { normalizeWithCanvas as normalizeColor } from "./core/color";
+import { collectPalette, elementsUsing, ReplaceColorCommand, type PaletteEntry } from "./core/palette";
 import { cornerNode, deleteNode, smoothNode, type NodeRef } from "./core/nodeEdit";
 import { GEOMETRY_ATTRIBUTES, shapeToPathData } from "./core/pathBuild";
 import { parsePath, serializePath, type Subpath } from "./core/pathData";
@@ -11,7 +21,7 @@ import type { OperationResult } from "./core/operations";
 const loadOperations = () => import("./core/operations");
 import { History, type Command } from "./core/history";
 import { niceNumber, type NewShapeStyle, type ShapeSpec, type Tool } from "./core/shapes";
-import { collectStyleRules, type StyleRule } from "./core/styleResolver";
+import { collectStyleRules, effectiveValue, resolveProperty, type StyleRule } from "./core/styleResolver";
 import { blankSvgSource, stripEditorAttributes, SVG_NAMESPACE, SvgDocument } from "./core/svgDocument";
 import { symbolTransform, type SymbolDefinition } from "./core/symbols";
 import { translateTransform } from "./core/transform";
@@ -33,15 +43,16 @@ import {
 } from "./platform/files";
 import { Canvas, type CanvasApi, type InsertPosition } from "./ui/Canvas";
 import { IcoExportDialog } from "./ui/IcoExportDialog";
+import { ColorPalette } from "./ui/ColorPalette";
 import { LayerTree } from "./ui/LayerTree";
 import { NewFileDialog } from "./ui/NewFileDialog";
 import { PropertiesPanel, type ArrangeDirection } from "./ui/PropertiesPanel";
 import { SymbolPicker } from "./ui/SymbolPicker";
+import { isTextEntry } from "./ui/keyboard";
 
 interface Session {
   doc: SvgDocument;
   history: History;
-  rules: StyleRule[];
   path: string | null;
   name: string;
   encoding: FileEncoding;
@@ -62,6 +73,7 @@ const TOOLS: readonly { tool: Tool; icon: string; label: string; key: string }[]
   { tool: "freehand", icon: "✎", label: "Freihand", key: "F" },
   { tool: "node", icon: "◇", label: "Knoten bearbeiten (Doppelklick auf Pfad: Knoten einfügen)", key: "N" },
   { tool: "fill", icon: "🪣", label: "Farbeimer: geschlossenen Bereich mit der Füllfarbe füllen", key: "K" },
+  { tool: "picker", icon: "💧", label: "Pipette: Füllfarbe eines Elements auf die Auswahl übertragen (Umschalt: Strichfarbe)", key: "D" },
 ];
 
 /** Elements that can hold drawn shapes. */
@@ -85,16 +97,31 @@ export function App() {
   const [activeNode, setActiveNode] = createSignal<NodeRef | null>(null);
   let canvas: CanvasApi | null = null;
 
-  /** Further selected elements (Shift+click), for geometry operations. */
+  /** Further selected elements besides `selected` (Shift+click or selection frame). */
   const [extras, setExtras] = createSignal<Element[]>([]);
-  createEffect(on(selected, () => (setActiveNode(null), setExtras([])), { defer: true }));
+
+  /** Replaces the whole selection; the first element is the one shown in the properties panel. */
+  function setSelection(elements: readonly Element[]) {
+    batch(() => {
+      if (elements[0] !== selected()) setActiveNode(null);
+      setSelected(elements[0] ?? null);
+      setExtras(elements.slice(1));
+    });
+  }
 
   /** Selects an element; with `additive`, toggles it in the multi-selection instead. */
   function select(element: Element | null, additive = false) {
     const primary = selected();
-    if (!additive || !element || !primary) return setSelected(element);
-    if (element === primary || element === session()?.doc.root) return;
+    if (!additive || !element || !primary) return setSelection(element ? [element] : []);
+    if (element === session()?.doc.root) return;
+    if (element === primary) return setSelection(extras());
     setExtras((list) => (list.includes(element) ? list.filter((e) => e !== element) : [...list, element]));
+  }
+
+  /** Adds elements from a selection frame (or replaces the selection). */
+  function selectMany(elements: readonly Element[], additive: boolean) {
+    const current = additive ? selection() : [];
+    setSelection([...current, ...elements.filter((element) => !current.includes(element))]);
   }
 
   /** All selected elements that are still in the document. */
@@ -110,6 +137,12 @@ export function App() {
     return session()?.history.isDirty ?? false;
   });
   const history = () => session()?.history ?? null;
+  /** CSS rules of the document's <style> blocks; re-read after every change (colours may be replaced there). */
+  const rules = createMemo<StyleRule[]>(() => {
+    void revision();
+    const root = session()?.doc.root;
+    return root ? collectStyleRules(root) : [];
+  });
   const showError = (error: unknown) => setStatus({ text: errorText(error), kind: "error" });
   const info = (text: string) => setStatus({ text, kind: "info" });
 
@@ -124,8 +157,8 @@ export function App() {
     if (dirty() && !(await confirmDiscard("Es gibt ungespeicherte Änderungen. Verwerfen und andere Datei öffnen?"))) return false;
     try {
       const doc = SvgDocument.parse(file.text);
-      setSession({ doc, history: new History(), rules: collectStyleRules(doc.root), path: file.path, name: file.name, encoding: file.encoding });
-      setSelected(null);
+      setSession({ doc, history: new History(), path: file.path, name: file.name, encoding: file.encoding });
+      setSelection([]);
       setShapeStyle((s) => ({ ...s, strokeWidth: unit() }));
       bump();
       info(doc.preservesFormatting ? `${file.name} geöffnet` : "Hinweis: Diese Datei wird beim Speichern komplett neu formatiert.");
@@ -196,8 +229,8 @@ export function App() {
 
   function afterHistoryStep(command: Command | null) {
     if (!command) return;
-    const element = selected();
-    if (element && !element.isConnected) setSelected(null);
+    // Elements removed by undo/redo leave the selection.
+    setSelection(selection().filter((element) => element.isConnected));
     bump();
     info(command.label);
   }
@@ -218,7 +251,7 @@ export function App() {
 
   function insert(element: Element, position: InsertPosition, label: string) {
     execute(new InsertElementCommand(position.container, element, position.before, label));
-    setSelected(element);
+    setSelection([element]);
     info(label);
   }
 
@@ -278,13 +311,13 @@ export function App() {
     }
     path.setAttribute("d", d);
     execute(new ReplaceElementCommand(element, path, "In Pfad umgewandelt"));
-    setSelected(path);
+    setSelection([path]);
   }
 
   const canConvert = () => {
     void revision();
     const element = selected();
-    return element !== null && element.localName in GEOMETRY_ATTRIBUTES;
+    return element !== null && extras().length === 0 && element.localName in GEOMETRY_ATTRIBUTES;
   };
 
   /** Runs a geometry operation; the result replaces the sources and becomes the selection. */
@@ -293,7 +326,7 @@ export function App() {
     try {
       const { path, command } = operation(ops);
       execute(command);
-      setSelected(path);
+      setSelection([path]);
     } catch (error) {
       if (error instanceof ops.OperationError) setStatus({ text: error.message, kind: "error" });
       else showError(error);
@@ -324,27 +357,41 @@ export function App() {
     insert(path, position, `Symbol „${symbol.name}“ eingefügt`);
   }
 
-  function moveSelected(element: Element, dx: number, dy: number) {
-    const transform = translateTransform(element.getAttribute("transform"), dx, dy);
-    execute(new SetAttributesCommand(element, new Map([["transform", transform]]), "Verschieben"));
+  /** The selected elements that can be moved, copied or deleted: not the root, and not inside another selected element. */
+  function outermostSelection(): Element[] {
+    const root = session()?.doc.root;
+    const list = selection().filter((element) => element !== root && element.parentElement);
+    return list.filter((element) => !list.some((other) => other !== element && other.contains(element)));
+  }
+
+  /** Moves elements by offsets given in each element's parent coordinates, as one step. */
+  function moveElements(moves: readonly { element: Element; dx: number; dy: number }[]) {
+    if (moves.length === 0) return;
+    const commands = moves.map(
+      ({ element, dx, dy }) => new SetAttributesCommand(element, new Map([["transform", translateTransform(element.getAttribute("transform"), dx, dy)]]), "Verschieben"),
+    );
+    execute(commands.length === 1 ? commands[0] : new CompositeCommand(commands, "Verschieben"));
   }
 
   function duplicateSelected() {
-    const element = selected();
-    const root = session()?.doc.root;
-    if (!element || !root || element === root || !element.parentElement) return;
-    const copy = element.cloneNode(true) as Element;
-    stripEditorAttributes(copy);
-    for (const withId of [copy, ...Array.from(copy.querySelectorAll("[id]"))]) withId.removeAttribute("id");
+    const originals = outermostSelection();
+    if (originals.length === 0) return;
     const offset = unit() * 2;
-    const transform = translateTransform(copy.getAttribute("transform"), offset, offset);
-    if (transform) copy.setAttribute("transform", transform);
-    insert(copy, { container: element.parentElement, before: element.nextSibling }, "Dupliziert");
+    const copies = originals.map((element) => {
+      const copy = element.cloneNode(true) as Element;
+      stripEditorAttributes(copy);
+      for (const withId of [copy, ...Array.from(copy.querySelectorAll("[id]"))]) withId.removeAttribute("id");
+      const transform = translateTransform(copy.getAttribute("transform"), offset, offset);
+      if (transform) copy.setAttribute("transform", transform);
+      return { copy, command: new InsertElementCommand(element.parentElement!, copy, element.nextSibling, "Dupliziert") };
+    });
+    execute(copies.length === 1 ? copies[0].command : new CompositeCommand(copies.map((c) => c.command), "Dupliziert"));
+    setSelection(copies.map((c) => c.copy));
   }
 
   function moveElement(element: Element, parent: Element, before: Node | null, label?: string) {
     execute(new MoveElementCommand(element, parent, before, label));
-    setSelected(element);
+    setSelection([element]);
   }
 
   /** Changes the stacking order among siblings (later siblings are drawn on top). */
@@ -364,15 +411,58 @@ export function App() {
   }
 
   function deleteSelected() {
-    const element = selected();
-    const s = session();
-    if (!element || !s) return;
-    if (element === s.doc.root) {
-      setStatus({ text: "Das Wurzelelement kann nicht gelöscht werden.", kind: "error" });
+    const elements = outermostSelection();
+    if (elements.length === 0) {
+      if (selected()) setStatus({ text: "Das Wurzelelement kann nicht gelöscht werden.", kind: "error" });
       return;
     }
-    setSelected(null);
-    execute(new DeleteElementCommand(element));
+    setSelection([]);
+    const commands = elements.map((element) => new DeleteElementCommand(element));
+    execute(commands.length === 1 ? commands[0] : new CompositeCommand(commands, `${commands.length} Elemente gelöscht`));
+  }
+
+  /** Colours used in the document, most used first. */
+  const palette = createMemo<PaletteEntry[]>(() => {
+    void revision();
+    const root = session()?.doc.root;
+    return root ? collectPalette(root, normalizeColor) : [];
+  });
+
+  function replaceColor(entry: PaletteEntry, color: string) {
+    if (color.toLowerCase() === entry.color) return;
+    execute(new ReplaceColorCommand(entry, color, normalizeColor));
+  }
+
+  function selectColor(entry: PaletteEntry) {
+    const root = session()?.doc.root;
+    if (!root) return;
+    const elements = elementsUsing(entry, root);
+    setTool("select");
+    setSelection(elements);
+    info(elements.length > 0 ? `${elements.length} Elemente mit ${entry.color} ausgewählt` : `${entry.color} wird nur in Verläufen verwendet`);
+  }
+
+  /** Pipette: takes the fill (or stroke) of `source` and applies it to the selection and to new shapes. */
+  function pickColor(source: Element | null, stroke: boolean) {
+    if (!source) return;
+    const root = session()?.doc.root;
+    const property = stroke ? "stroke" : "fill";
+    let value = effectiveValue(resolveProperty(source, property, rules(), root), property);
+    // A shape without fill gives its stroke colour instead, and vice versa.
+    if (value === "none") value = effectiveValue(resolveProperty(source, stroke ? "fill" : "stroke", rules(), root), stroke ? "fill" : "stroke");
+    const color = normalizeColor(value);
+    if (!color) {
+      setStatus({ text: `Diese Farbe lässt sich nicht übernehmen (${value}).`, kind: "error" });
+      return;
+    }
+    setShapeStyle((style) => (stroke ? { ...style, stroke: color } : { ...style, fill: color }));
+    const targets = selection().filter((element) => element !== source && element !== root);
+    if (targets.length === 0) {
+      info(`${color} als ${stroke ? "Strich" : "Füllung"} für neue Formen übernommen`);
+      return;
+    }
+    const commands = targets.map((element) => new SetPropertyCommand(element, property, color, resolveProperty(element, property, rules(), root).writeTarget));
+    execute(new CompositeCommand(commands, `${stroke ? "Strich" : "Füllung"} ${color} übernommen`));
   }
 
   function toggleHidden(element: Element) {
@@ -383,7 +473,7 @@ export function App() {
   function onKeyDown(event: KeyboardEvent) {
     if (dialog() === "new" || dialog() === "ico") return;
     const typing =
-      event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement || event.target instanceof HTMLTextAreaElement;
+      isTextEntry(event.target);
     const key = event.key.toLowerCase();
     if (event.ctrlKey || event.metaKey) {
       const action =
@@ -405,13 +495,12 @@ export function App() {
     if (typing || event.altKey) return;
 
     const arrows: Record<string, [number, number]> = { arrowleft: [-1, 0], arrowright: [1, 0], arrowup: [0, -1], arrowdown: [0, 1] };
-    const element = selected();
     const toolForKey = TOOLS.find((t) => t.key.toLowerCase() === key);
-    if (key in arrows && element && element !== session()?.doc.root) {
+    if (key in arrows && outermostSelection().length > 0) {
       event.preventDefault();
       const step = unit() * (event.shiftKey ? 10 : 1);
       const [dx, dy] = arrows[key];
-      moveSelected(element, dx * step, dy * step);
+      moveElements(outermostSelection().map((element) => ({ element, dx: dx * step, dy: dy * step })));
     } else if (event.key === "PageUp" || event.key === "PageDown" || event.key === "Home" || event.key === "End") {
       event.preventDefault();
       arrange(({ PageUp: "forward", PageDown: "backward", Home: "back", End: "front" } as const)[event.key]);
@@ -422,7 +511,7 @@ export function App() {
       deleteSelected();
     } else if (event.key === "Escape") {
       if (tool() !== "select") setTool("select");
-      else setSelected(null);
+      else setSelection([]);
     }
   }
 
@@ -543,19 +632,27 @@ export function App() {
       </div>
 
       <aside class="sidebar left">
-        <h2>Ebenen</h2>
+        <section class="sidebar-section layers">
+          <h2>Ebenen</h2>
+          <Show when={session()}>
+            {(s) => (
+              <LayerTree
+                root={s().doc.root}
+                selected={selected()}
+                extraSelected={extras()}
+                revision={revision()}
+                onSelect={select}
+                onToggleHidden={toggleHidden}
+                onMove={(element, parent, before) => moveElement(element, parent, before)}
+              />
+            )}
+          </Show>
+        </section>
         <Show when={session()}>
-          {(s) => (
-            <LayerTree
-              root={s().doc.root}
-              selected={selected()}
-              extraSelected={extras()}
-              revision={revision()}
-              onSelect={select}
-              onToggleHidden={toggleHidden}
-              onMove={(element, parent, before) => moveElement(element, parent, before)}
-            />
-          )}
+          <section class="sidebar-section colors">
+            <h2>Farben im Dokument</h2>
+            <ColorPalette entries={palette()} onReplace={replaceColor} onSelect={selectColor} />
+          </section>
         </Show>
       </aside>
 
@@ -571,7 +668,9 @@ export function App() {
           onSelect={select}
           extraSelected={extras()}
           onFillAt={fillAt}
-          onMoved={moveSelected}
+          onMoved={moveElements}
+          onSelectMany={selectMany}
+          onPick={pickColor}
           onResized={(element, changes) => execute(new SetAttributesCommand(element, changes, "Größe ändern"))}
           onCreate={createShape}
           onReady={(api) => (canvas = api)}
@@ -632,12 +731,13 @@ export function App() {
         <Show when={session() && selected()} keyed fallback={<p class="hint">Ein Element im Bild oder in den Ebenen anklicken.</p>}>
           <PropertiesPanel
             element={selected()!}
+            targets={selection()}
             root={session()!.doc.root}
-            rules={session()!.rules}
+            rules={rules()}
             revision={revision()}
             focusText={freshText() === selected()}
             onCommand={execute}
-            onSelect={setSelected}
+            onSelect={(element) => select(element)}
             onDelete={deleteSelected}
             onDuplicate={duplicateSelected}
             onArrange={arrange}

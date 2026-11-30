@@ -29,3 +29,19 @@ export function normalizeWithCanvas(value: string): string | null {
   const result = String(context.fillStyle);
   return result === "#010203" && value.trim().toLowerCase() !== "#010203" ? null : toHexColor(result);
 }
+
+/** Common CSS colour names (the full list is resolved by the browser via {@link normalizeWithCanvas}). */
+const NAMED_COLORS: Record<string, string> = {
+  black: "#000000", white: "#ffffff", red: "#ff0000", lime: "#00ff00", blue: "#0000ff", yellow: "#ffff00",
+  cyan: "#00ffff", aqua: "#00ffff", magenta: "#ff00ff", fuchsia: "#ff00ff", silver: "#c0c0c0", gray: "#808080",
+  grey: "#808080", maroon: "#800000", olive: "#808000", green: "#008000", purple: "#800080", teal: "#008080",
+  navy: "#000080", orange: "#ffa500", pink: "#ffc0cb", brown: "#a52a2a", gold: "#ffd700", darkgray: "#a9a9a9",
+  lightgray: "#d3d3d3", darkred: "#8b0000", darkgreen: "#006400", darkblue: "#00008b", transparent: "",
+};
+
+/** `#rrggbb` for hex, rgb() and common names; null for none, url(…), currentColor and unknown names. */
+export function parseColor(value: string): string | null {
+  const name = value.trim().toLowerCase();
+  if (name in NAMED_COLORS) return NAMED_COLORS[name] || null;
+  return toHexColor(value);
+}

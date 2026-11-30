@@ -8,12 +8,21 @@ Ein schneller, schlanker SVG-Editor für die alltäglichen Handgriffe: Farben ä
 
 - SVG öffnen (Dialog, Drag & Drop, „Öffnen mit…“), neue Datei mit Größen-Vorlagen
 - Zoomen (Mausrad) und Verschieben (Leertaste oder mittlere Maustaste + Ziehen), `0` passt ein
-- Auswahl per Klick im Bild oder im Ebenenbaum; Klick in eine ausgewählte Gruppe verschiebt die ganze Gruppe, „↑“ wählt das übergeordnete Element
+- Auswahl per Klick im Bild oder im Ebenenbaum, Umschalt+Klick für mehrere, Rahmen aufziehen wählt alle vollständig umschlossenen Formen; „↑“ wählt das übergeordnete Element
+- Farbe, Strich, Verschieben, Pfeiltasten, Duplizieren und Löschen wirken auf alle ausgewählten Elemente
 - Füllung, Strich, Strichdicke, Strichart, Linienenden, Linienecken, Deckkraft; Herkunft jedes Werts sichtbar (Attribut, Inline-Stil, CSS-Regel, geerbt von …)
 - Verschieben per Ziehen oder Pfeiltasten (Umschalt: 10×), Duplizieren, Löschen, Ebenen nur in der Ansicht ausblenden
 - Größe ändern über 8 Ziehpunkte (Umschalt: Seitenverhältnis halten); Rechteck, Ellipse, Kreis, Linie und Bild bekommen direkt neue Maße, andere Elemente eine Skalierung
 - Ebenen per Drag & Drop umsortieren oder in Gruppen verschieben; Anordnen nach vorne/hinten
 - Rückgängig/Wiederholen
+
+## **Farben**
+
+- **Farben im Dokument** (links unten): alle verwendeten Farben mit Anzahl – aus Attributen, Inline-Stilen, CSS-Regeln und Verlaufsstopps, dazu Formen ohne Füllung („Standard“-Schwarz)
+- Klick auf das Farbfeld: Farbe **überall ersetzen** (ein Rückgängig-Schritt, auch in `<style>`-Regeln)
+- Klick auf die Zeile: alle Elemente mit dieser Farbe auswählen
+- **Pipette (D):** Klick auf ein Element überträgt seine Füllfarbe auf die Auswahl und auf neue Formen (Umschalt: Strichfarbe)
+- **Bildschirm-Pipette** (⌖ neben Füllung und Strich): Farbe von irgendwo auf dem Bildschirm aufnehmen, auch aus anderen Programmen
 
 ## **Zeichnen (Stufe 2)**
 
@@ -33,7 +42,6 @@ Ein schneller, schlanker SVG-Editor für die alltäglichen Handgriffe: Farben ä
 
 ## **Geometrie (Stufe 4)**
 
-- Mehrfachauswahl mit Umschalt+Klick (im Bild und im Ebenenbaum)
 - Vereinigen, Differenz (unterste Form minus die übrigen), Schnittmenge, Ausschluss
 - „Striche verbinden“: Striche werden zu Flächen, alles Berührende wird ein einziger Pfad (auch einzeln nutzbar als „Strich in Pfad umwandeln“)
 - Farbeimer (K): füllt den geschlossenen Bereich unter dem Mauszeiger, der von Flächen und Strichen begrenzt wird, mit der Füllfarbe für neue Formen; die neue Fläche landet unter den begrenzenden Linien
@@ -79,7 +87,7 @@ Rust-Tests: `cd src-tauri && cargo test`
 | Strg+S / Strg+Umschalt+S | Speichern / Speichern unter |
 | Strg+Z / Strg+Y | Rückgängig / Wiederholen |
 | V, R, E, L, T | Auswählen, Rechteck, Ellipse, Linie, Text |
-| P, F, N, K | Zeichenstift, Freihand, Knoten, Farbeimer |
+| P, F, N, K, D | Zeichenstift, Freihand, Knoten, Farbeimer, Pipette |
 | Umschalt+Klick | Element zur Auswahl hinzufügen/entfernen |
 | Pfeiltasten (Umschalt) | Element um 1 (10) Einheiten verschieben |
 | Strg+D | Duplizieren |
@@ -99,4 +107,4 @@ src-tauri/       Rust-Backend: Datei-I/O mit Kodierung, ICO-Export
 tests/fixtures/  Echte SVG-Dateien als Testkorpus
 ```
 
-Das Projekt-Konzept steht im One-Pager; alle vier Stufen der Roadmap sind umgesetzt.
+Das Projekt-Konzept steht im One-Pager; alle vier Stufen der Roadmap sind umgesetzt, dazu das Farb-Paket.

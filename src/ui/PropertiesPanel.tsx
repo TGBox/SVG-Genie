@@ -1,6 +1,6 @@
 import { createMemo, For, onMount, Show, type JSX } from "solid-js";
 import { normalizeWithCanvas } from "../core/color";
-import { SetAttributesCommand, SetPropertyCommand, SetTextCommand } from "../core/commands";
+import { CompositeCommand, SetAttributesCommand, SetPropertyCommand, SetTextCommand } from "../core/commands";
 import type { Command } from "../core/history";
 import {
   effectiveValue,
@@ -15,6 +15,8 @@ export type ArrangeDirection = "front" | "forward" | "backward" | "back";
 
 interface PropertiesPanelProps {
   element: Element;
+  /** All selected elements (including `element`); style changes apply to each of them. */
+  targets: readonly Element[];
   root: Element;
   rules: readonly StyleRule[];
   revision: number;
@@ -90,11 +92,17 @@ export function PropertiesPanel(props: PropertiesPanelProps) {
   const setAttribute = (name: string, value: string) =>
     props.onCommand(new SetAttributesCommand(props.element, new Map([[name, value.trim() === "" ? null : value.trim()]]), "Geometrie ändern"));
 
+  /** Sets a property on every selected element, each written where it takes effect for that element. */
   const set = (property: PaintProperty, resolution: Resolution, value: string | null) => {
-    if (value !== null && value === effectiveValue(resolution, property) && !resolution.inherited) return;
-    // Resetting removes the value where it is actually stored.
-    const target = value === null && resolution.source.kind === "inline-style" ? "inline-style" : resolution.writeTarget;
-    props.onCommand(new SetPropertyCommand(props.element, property, value, target));
+    const commands = props.targets.flatMap((element) => {
+      const own = element === props.element ? resolution : resolveProperty(element, property, props.rules, props.root);
+      if (value !== null && value === effectiveValue(own, property) && !own.inherited) return [];
+      // Resetting removes the value where it is actually stored.
+      const target = value === null && own.source.kind === "inline-style" ? "inline-style" : own.writeTarget;
+      return [new SetPropertyCommand(element, property, value, target)];
+    });
+    if (commands.length === 1) props.onCommand(commands[0]);
+    else if (commands.length > 1) props.onCommand(new CompositeCommand(commands, `${commands[0].label} (${commands.length} Elemente)`));
   };
 
   const width = () => Number.parseFloat(effectiveValue(strokeWidth(), "stroke-width")) || 1;
@@ -113,7 +121,12 @@ export function PropertiesPanel(props: PropertiesPanelProps) {
   return (
     <div class="properties">
       <header class="panel-header">
-        <span class="element-name">{elementLabel(props.element)}</span>
+        <span class="element-name">
+          {elementLabel(props.element)}
+          <Show when={props.targets.length > 1}>
+            <span class="muted"> + {props.targets.length - 1} weitere</span>
+          </Show>
+        </span>
         <Show when={parentElement()}>
           {(parent) => (
             <button class="link" title="Übergeordnetes Element auswählen" onClick={() => props.onSelect(parent())}>
@@ -282,6 +295,22 @@ function Row(props: { label: string; resolution: Resolution; onReset: () => void
   );
 }
 
+/** The browser's screen colour picker (Chromium/WebView2), if available. */
+interface EyeDropperApi {
+  open(): Promise<{ sRGBHex: string }>;
+}
+const screenPipetteAvailable = "EyeDropper" in window;
+
+export async function pickFromScreen(): Promise<string | null> {
+  if (!screenPipetteAvailable) return null;
+  const EyeDropper = (window as unknown as { EyeDropper: new () => EyeDropperApi }).EyeDropper;
+  try {
+    return (await new EyeDropper().open()).sRGBHex;
+  } catch {
+    return null; // cancelled with Escape
+  }
+}
+
 function PaintRow(props: {
   label: string;
   property: "fill" | "stroke";
@@ -321,6 +350,11 @@ function PaintRow(props: {
         title="Beliebiger CSS-Wert, z. B. #ff0000, red, none, url(#verlauf)"
         onChange={(e) => e.currentTarget.value.trim() && props.onSet(e.currentTarget.value.trim())}
       />
+      <Show when={screenPipetteAvailable}>
+        <button class="pipette" title="Farbe vom Bildschirm aufnehmen (auch aus anderen Programmen)" onClick={() => pickFromScreen().then((c) => c && props.onSet(c))}>
+          ⌖
+        </button>
+      </Show>
     </Row>
   );
 }

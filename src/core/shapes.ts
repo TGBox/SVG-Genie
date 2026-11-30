@@ -1,8 +1,8 @@
 /** Creation of new shapes from a drag gesture, in the user coordinates of their container. */
 
 export type DrawTool = "rect" | "ellipse" | "line" | "text";
-/** All canvas tools: shapes by dragging, plus pen (Bézier), freehand, node editing and the fill bucket. */
-export type Tool = "select" | "node" | DrawTool | "pen" | "freehand" | "fill";
+/** All canvas tools: shapes by dragging, plus pen (Bézier), freehand, node editing, the fill bucket and the colour picker. */
+export type Tool = "select" | "node" | DrawTool | "pen" | "freehand" | "fill" | "picker";
 
 export interface Point {
   x: number;
