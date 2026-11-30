@@ -1,8 +1,12 @@
 # Changelog
 
+## SemVer v0.6.0
+
+- 2026-11-30 (163ff25): feat: Geometrie – boolesche Operationen, Striche verbinden, Farbeimer (Stufe 4)
+
 ## SemVer v0.5.0
 
-- 2026-11-30 (e6c2505): feat: Zeichenstift, Freihand und Knotenwerkzeug (Stufe 3)
+- 2026-11-30 (e7a2909): feat: Zeichenstift, Freihand und Knotenwerkzeug (Stufe 3)
 
 ## SemVer v0.4.0
 

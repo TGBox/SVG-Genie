@@ -38,7 +38,12 @@ interface CanvasProps {
   newShapeStyle: NewShapeStyle;
   insertPosition: () => InsertPosition | null;
   defaultFontSize: () => number;
-  onSelect: (element: Element | null) => void;
+  /** `additive` (Shift+click) adds the element to or removes it from the multi-selection. */
+  onSelect: (element: Element | null, additive?: boolean) => void;
+  /** Further selected elements besides `selected` (multi-selection). */
+  extraSelected: readonly Element[];
+  /** Fill tool: a click at `point` (root coordinates). */
+  onFillAt: (point: Point) => void;
   /** A finished move of `element` by (dx, dy) in its parent's coordinates. */
   onMoved: (element: Element, dx: number, dy: number) => void;
   /** A finished resize: the attributes to set (null removes). */
@@ -136,6 +141,7 @@ export function Canvas(props: CanvasProps) {
   const [gesture, setGesture] = createSignal<Gesture | null>(null);
   const [spaceHeld, setSpaceHeld] = createSignal(false);
   const [box, setBox] = createSignal<DOMRect | null>(null);
+  const [extraBoxes, setExtraBoxes] = createSignal<DOMRect[]>([]);
   /** Bumped while dragging so the selection box follows the element. */
   const [tick, setTick] = createSignal(0);
 
@@ -196,11 +202,14 @@ export function Canvas(props: CanvasProps) {
     void props.revision;
     void view();
     void tick();
-    const element = props.selected;
-    if (!element || !element.isConnected) return setBox(null);
-    const rect = element.getBoundingClientRect();
     const origin = viewport.getBoundingClientRect();
-    setBox(rect.width + rect.height > 0 ? new DOMRect(rect.x - origin.x, rect.y - origin.y, rect.width, rect.height) : null);
+    const measure = (element: Element | null) => {
+      if (!element || !element.isConnected) return null;
+      const rect = element.getBoundingClientRect();
+      return rect.width + rect.height > 0 ? new DOMRect(rect.x - origin.x, rect.y - origin.y, rect.width, rect.height) : null;
+    };
+    setBox(measure(props.selected));
+    setExtraBoxes(props.extraSelected.map(measure).filter((rect): rect is DOMRect => rect !== null));
   });
 
   function onWheel(event: WheelEvent) {
@@ -224,6 +233,10 @@ export function Canvas(props: CanvasProps) {
   }
 
   function startMove(event: PointerEvent, hit: Element | null) {
+    if (event.shiftKey) {
+      if (hit) props.onSelect(hit, true);
+      return;
+    }
     const selected = props.selected;
     // Pressing inside the selected group moves the whole group.
     const element = hit && selected && selected !== props.root && selected.contains(hit) ? selected : hit;
@@ -384,6 +397,10 @@ export function Canvas(props: CanvasProps) {
     else if (props.tool === "node") props.onSelect(hitElement(event));
     else if (props.tool === "pen") penDown(event);
     else if (props.tool === "freehand") startFreehand(event);
+    else if (props.tool === "fill") {
+      const point = toUser(props.root, event.clientX, event.clientY);
+      if (point) props.onFillAt(point);
+    }
     else startDraw(event, props.tool);
   }
 
@@ -554,7 +571,8 @@ export function Canvas(props: CanvasProps) {
       classList={{
         panning: gesture()?.kind === "pan",
         "space-held": spaceHeld(),
-        drawing: props.tool !== "select" && props.tool !== "node" && !spaceHeld(),
+        drawing: props.tool !== "select" && props.tool !== "node" && props.tool !== "fill" && !spaceHeld(),
+        "fill-tool": props.tool === "fill" && !spaceHeld(),
         "text-tool": props.tool === "text" && !spaceHeld(),
       }}
       onWheel={onWheel}
@@ -601,6 +619,11 @@ export function Canvas(props: CanvasProps) {
           />
         )}
       </Show>
+      <For each={extraBoxes()}>
+        {(rect) => (
+          <div class="selection-box extra" style={{ left: `${rect.x}px`, top: `${rect.y}px`, width: `${rect.width}px`, height: `${rect.height}px` }} />
+        )}
+      </For>
       <Show when={!props.root}>
         <div class="empty-hint">
           <p>SVG-Datei hierher ziehen</p>

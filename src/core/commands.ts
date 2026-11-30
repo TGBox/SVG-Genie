@@ -187,3 +187,19 @@ export class ReplaceElementCommand implements Command {
     this.newElement.replaceWith(this.oldElement);
   }
 }
+
+/** Several commands that are undone and redone as one step. */
+export class CompositeCommand implements Command {
+  constructor(
+    private readonly commands: readonly Command[],
+    readonly label: string,
+  ) {}
+
+  apply(): void {
+    this.commands.forEach((command) => command.apply());
+  }
+
+  revert(): void {
+    [...this.commands].reverse().forEach((command) => command.revert());
+  }
+}

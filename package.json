@@ -1,6 +1,6 @@
 {
   "name": "svg-genie",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "Ein schneller, schlanker SVG-Editor (Tauri + TypeScript).",
   "author": "Daniel Rösch <daniel.roesch91@gmail.com>",
   "license": "MIT",
@@ -20,10 +20,12 @@
   "dependencies": {
     "@tauri-apps/api": "^2.13.0",
     "@tauri-apps/plugin-dialog": "^2.8.4",
+    "clipper-lib": "^6.4.2",
     "solid-js": "^1.9.20"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2.13.0",
+    "@types/clipper-lib": "^6.4.0",
     "@types/node": "^22.20.7",
     "jsdom": "^31.0.1",
     "typescript": "^5.6.0",

@@ -31,6 +31,14 @@ Ein schneller, schlanker SVG-Editor für die alltäglichen Handgriffe: Farben ä
 - „In Pfad umwandeln“ für Rechteck, Kreis, Ellipse, Linie, Polygon und Polylinie
 - Pfaddaten werden vollständig gelesen (alle SVG-Befehle, auch kompakte Schreibweisen) und beim Bearbeiten absolut geschrieben
 
+## **Geometrie (Stufe 4)**
+
+- Mehrfachauswahl mit Umschalt+Klick (im Bild und im Ebenenbaum)
+- Vereinigen, Differenz (unterste Form minus die übrigen), Schnittmenge, Ausschluss
+- „Striche verbinden“: Striche werden zu Flächen, alles Berührende wird ein einziger Pfad (auch einzeln nutzbar als „Strich in Pfad umwandeln“)
+- Farbeimer (K): füllt den geschlossenen Bereich unter dem Mauszeiger, der von Flächen und Strichen begrenzt wird, mit der Füllfarbe für neue Formen; die neue Fläche landet unter den begrenzenden Linien
+- Kurven werden für diese Operationen fein in Geradenstücke zerlegt; die Ergebnisse bestehen aus Geraden
+
 ## **Speichern und Export**
 
 - **Minimaler Diff:** geänderte Attribute, geänderter Text, gelöschte, neue und verschobene Elemente werden gezielt im Quelltext geändert, alles andere bleibt Byte für Byte erhalten (inkl. Kodierung UTF-8, UTF-8 mit BOM, ISO-8859-1). Verschobene Elemente behalten ihre ursprüngliche Schreibweise. Abgesichert durch einen Zufallstest mit 30 Szenarien.
@@ -71,7 +79,8 @@ Rust-Tests: `cd src-tauri && cargo test`
 | Strg+S / Strg+Umschalt+S | Speichern / Speichern unter |
 | Strg+Z / Strg+Y | Rückgängig / Wiederholen |
 | V, R, E, L, T | Auswählen, Rechteck, Ellipse, Linie, Text |
-| P, F, N | Zeichenstift, Freihand, Knoten |
+| P, F, N, K | Zeichenstift, Freihand, Knoten, Farbeimer |
+| Umschalt+Klick | Element zur Auswahl hinzufügen/entfernen |
 | Pfeiltasten (Umschalt) | Element um 1 (10) Einheiten verschieben |
 | Strg+D | Duplizieren |
 | Bild auf / Bild ab | Eine Ebene nach vorne / hinten |
@@ -83,11 +92,11 @@ Rust-Tests: `cd src-tauri && cargo test`
 ## Aufbau
 
 ```text
-src/core/        Logik ohne UI: Quelltext-Map, Attribut-Patches, Dokument, Style-Resolver, Befehle, Verlauf
+src/core/        Logik ohne UI: Quelltext-Map, Attribut-Patches, Dokument, Style-Resolver, Befehle, Verlauf, Pfade, Geometrie (Clipper)
 src/ui/          Solid-Komponenten: Canvas, Ebenenbaum, Eigenschaften, Dialoge, Symbole
 src/platform/    Dateizugriff (Tauri bzw. Browser-Fallback)
 src-tauri/       Rust-Backend: Datei-I/O mit Kodierung, ICO-Export
 tests/fixtures/  Echte SVG-Dateien als Testkorpus
 ```
 
-Das Projekt-Konzept steht im One-Pager (Roadmap: als Nächstes Stufe 4 Geometrie).
+Das Projekt-Konzept steht im One-Pager; alle vier Stufen der Roadmap sind umgesetzt.

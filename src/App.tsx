@@ -4,6 +4,11 @@ import { DeleteElementCommand, InsertElementCommand, MoveElementCommand, Replace
 import { cornerNode, deleteNode, smoothNode, type NodeRef } from "./core/nodeEdit";
 import { GEOMETRY_ATTRIBUTES, shapeToPathData } from "./core/pathBuild";
 import { parsePath, serializePath, type Subpath } from "./core/pathData";
+import type { BooleanOperation } from "./core/geometry";
+import type { OperationResult } from "./core/operations";
+
+/** Geometry (Clipper) is loaded on first use so it does not slow down the start. */
+const loadOperations = () => import("./core/operations");
 import { History, type Command } from "./core/history";
 import { niceNumber, type NewShapeStyle, type ShapeSpec, type Tool } from "./core/shapes";
 import { collectStyleRules, type StyleRule } from "./core/styleResolver";
@@ -56,6 +61,7 @@ const TOOLS: readonly { tool: Tool; icon: string; label: string; key: string }[]
   { tool: "pen", icon: "✒", label: "Zeichenstift: Klicken = Ecke, Ziehen = Kurve, Enter/Doppelklick = fertig, Klick auf Startpunkt = schließen", key: "P" },
   { tool: "freehand", icon: "✎", label: "Freihand", key: "F" },
   { tool: "node", icon: "◇", label: "Knoten bearbeiten (Doppelklick auf Pfad: Knoten einfügen)", key: "N" },
+  { tool: "fill", icon: "🪣", label: "Farbeimer: geschlossenen Bereich mit der Füllfarbe füllen", key: "K" },
 ];
 
 /** Elements that can hold drawn shapes. */
@@ -79,7 +85,24 @@ export function App() {
   const [activeNode, setActiveNode] = createSignal<NodeRef | null>(null);
   let canvas: CanvasApi | null = null;
 
-  createEffect(on(selected, () => setActiveNode(null), { defer: true }));
+  /** Further selected elements (Shift+click), for geometry operations. */
+  const [extras, setExtras] = createSignal<Element[]>([]);
+  createEffect(on(selected, () => (setActiveNode(null), setExtras([])), { defer: true }));
+
+  /** Selects an element; with `additive`, toggles it in the multi-selection instead. */
+  function select(element: Element | null, additive = false) {
+    const primary = selected();
+    if (!additive || !element || !primary) return setSelected(element);
+    if (element === primary || element === session()?.doc.root) return;
+    setExtras((list) => (list.includes(element) ? list.filter((e) => e !== element) : [...list, element]));
+  }
+
+  /** All selected elements that are still in the document. */
+  const selection = () => {
+    void revision();
+    const primary = selected();
+    return primary ? [primary, ...extras()].filter((element) => element.isConnected || session()?.doc.root.contains(element)) : [];
+  };
 
   const bump = () => setRevision((r) => r + 1);
   const dirty = createMemo(() => {
@@ -263,6 +286,28 @@ export function App() {
     const element = selected();
     return element !== null && element.localName in GEOMETRY_ATTRIBUTES;
   };
+
+  /** Runs a geometry operation; the result replaces the sources and becomes the selection. */
+  async function runOperation(operation: (ops: Awaited<ReturnType<typeof loadOperations>>) => OperationResult) {
+    const ops = await loadOperations();
+    try {
+      const { path, command } = operation(ops);
+      execute(command);
+      setSelected(path);
+    } catch (error) {
+      if (error instanceof ops.OperationError) setStatus({ text: error.message, kind: "error" });
+      else showError(error);
+    }
+  }
+
+  const combine = (operation: BooleanOperation) => runOperation((ops) => ops.combineShapes(operation, selection()));
+
+  function fillAt(point: { x: number; y: number }) {
+    const root = session()?.doc.root;
+    if (!root) return;
+    const fill = shapeStyle().fill === "none" ? "#000000" : shapeStyle().fill;
+    void runOperation((ops) => ops.fillEnclosedArea(root, point, fill));
+  }
 
   function insertSymbol(symbol: SymbolDefinition) {
     setDialog(null);
@@ -504,8 +549,9 @@ export function App() {
             <LayerTree
               root={s().doc.root}
               selected={selected()}
+              extraSelected={extras()}
               revision={revision()}
-              onSelect={setSelected}
+              onSelect={select}
               onToggleHidden={toggleHidden}
               onMove={(element, parent, before) => moveElement(element, parent, before)}
             />
@@ -522,7 +568,9 @@ export function App() {
           newShapeStyle={shapeStyle()}
           insertPosition={insertPosition}
           defaultFontSize={() => unit() * 8}
-          onSelect={setSelected}
+          onSelect={select}
+          extraSelected={extras()}
+          onFillAt={fillAt}
           onMoved={moveSelected}
           onResized={(element, changes) => execute(new SetAttributesCommand(element, changes, "Größe ändern"))}
           onCreate={createShape}
@@ -556,6 +604,24 @@ export function App() {
                 </button>
               </div>
             </Show>
+          </div>
+        </Show>
+        <Show when={selection().length > 0 && tool() !== "node"}>
+          <div class="geometry-tools">
+            <span class="prop-label">
+              Geometrie{selection().length > 1 ? ` · ${selection().length} Elemente` : " · Umschalt+Klick für mehr"}
+            </span>
+            <div class="arrange-row">
+              <button disabled={selection().length < 2} title="Vereinigen: alle Flächen zu einer" onClick={() => combine("union")}>∪</button>
+              <button disabled={selection().length < 2} title="Differenz: unterste Form minus die übrigen" onClick={() => combine("difference")}>∖</button>
+              <button disabled={selection().length < 2} title="Schnittmenge: nur die gemeinsame Fläche" onClick={() => combine("intersection")}>∩</button>
+              <button disabled={selection().length < 2} title="Ausschluss: nur Flächen, die sich nicht überlappen" onClick={() => combine("exclusion")}>⊻</button>
+            </div>
+            <div class="arrange-row">
+              <button title="Striche in Flächen umwandeln und alles Berührende verbinden" onClick={() => runOperation((ops) => ops.joinStrokes(selection()))}>
+                Striche verbinden
+              </button>
+            </div>
           </div>
         </Show>
         <Show when={canConvert()}>
