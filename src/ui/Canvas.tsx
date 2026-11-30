@@ -2,6 +2,7 @@ import { createEffect, createSignal, onCleanup, onMount, Show } from "solid-js";
 import { shapeFromDrag, type DrawTool, type NewShapeStyle, type Point, type ShapeSpec, type Tool } from "../core/shapes";
 import { SVG_NAMESPACE } from "../core/svgDocument";
 import { translateTransform } from "../core/transform";
+import { stageFallbackSize } from "../core/viewBox";
 
 /**
  * Renders the live SVG tree inside a shadow root, so <style> blocks of the
@@ -115,10 +116,23 @@ export function Canvas(props: CanvasProps) {
     return a && b ? Math.hypot(b.x - a.x, b.y - a.y) : 1;
   }
 
+  function syncStageSize(root: Element | null) {
+    stage.style.width = "";
+    stage.style.height = "";
+    if (!root) return;
+    const rect = root.getBoundingClientRect();
+    if (rect.width > 0 && rect.height > 0) return;
+    // Give viewBox-only SVGs an explicit wrapper box without mutating <svg> attributes.
+    const fallback = stageFallbackSize(root);
+    stage.style.width = `${fallback.width}px`;
+    stage.style.height = `${fallback.height}px`;
+  }
+
   // Swap the rendered tree when another file is opened.
   createEffect(() => {
     const root = props.root;
     stage.replaceChildren(...(root ? [root] : []));
+    syncStageSize(root);
     queueMicrotask(fit);
   });
 

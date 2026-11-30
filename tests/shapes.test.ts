@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { niceNumber, shapeFromDrag, type NewShapeStyle } from "../src/core/shapes";
 import { SYMBOLS, symbolTransform } from "../src/core/symbols";
 import { SvgDocument } from "../src/core/svgDocument";
-import { drawingSize } from "../src/core/viewBox";
+import { DEFAULT_STAGE_SIZE, drawingSize, stageFallbackSize } from "../src/core/viewBox";
 
 const style: NewShapeStyle = { fill: "#4f9dff", stroke: "none", strokeWidth: 2 };
 
@@ -63,10 +63,33 @@ describe("symbols", () => {
 });
 
 describe("drawingSize", () => {
+  const parse = (svg: string) => SvgDocument.parse(svg).root;
+
   it("prefers the viewBox and falls back to width/height", () => {
-    const parse = (svg: string) => SvgDocument.parse(svg).root;
     expect(drawingSize(parse(`<svg xmlns="http://www.w3.org/2000/svg" width="64px" viewBox="0 0 97.75 97.75"/>`))).toEqual({ width: 97.75, height: 97.75 });
     expect(drawingSize(parse(`<svg xmlns="http://www.w3.org/2000/svg" width="64px" height="32"/>`))).toEqual({ width: 64, height: 32 });
     expect(drawingSize(parse(`<svg xmlns="http://www.w3.org/2000/svg"/>`))).toBeNull();
+  });
+
+  it("handles viewBox-only and percentage-sized SVGs", () => {
+    expect(drawingSize(parse(`<svg viewBox='0 0 108 95' xmlns='http://www.w3.org/2000/svg'/>`))).toEqual({ width: 108, height: 95 });
+    expect(drawingSize(parse(`<svg xmlns="http://www.w3.org/2000/svg" width="100%" height="100%"/>`))).toBeNull();
+    expect(drawingSize(parse(`<svg xmlns="http://www.w3.org/2000/svg" width="100%" height="100%" viewBox="0 0 108 95"/>`))).toEqual({
+      width: 108,
+      height: 95,
+    });
+  });
+});
+
+describe("stageFallbackSize", () => {
+  const parse = (svg: string) => SvgDocument.parse(svg).root;
+
+  it("uses drawingSize when available and falls back to the default stage size", () => {
+    expect(stageFallbackSize(parse(`<svg viewBox='0 0 108 95' xmlns='http://www.w3.org/2000/svg'/>`))).toEqual({ width: 108, height: 95 });
+    expect(stageFallbackSize(parse(`<svg xmlns="http://www.w3.org/2000/svg"/>`))).toEqual(DEFAULT_STAGE_SIZE);
+  });
+
+  it("scales sub-pixel viewBoxes up proportionally so the stage stays non-zero", () => {
+    expect(stageFallbackSize(parse(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 0.5 0.25"/>`))).toEqual({ width: 2, height: 1 });
   });
 });

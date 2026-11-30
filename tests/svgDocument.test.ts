@@ -156,4 +156,11 @@ describe("SvgDocument", () => {
     expect(doc.serialize()).toMatch(/<rect\/>\n  <circle\/>\n  <line\/>/);
     expect(shield.serialize()).toMatch(/\/>\n  <rect\/>\n  <circle\/>\n<\/svg>/);
   });
+
+  it("saves a viewBox-only single-quoted SVG unchanged byte for byte", () => {
+    const source = `<svg viewBox='0 0 108 95' xmlns='http://www.w3.org/2000/svg'>\n<g transform='scale(0.1)'>\n<path d='M0,0h100v100z' fill='#fff000'/>\n</g>\n</svg>`;
+    const doc = SvgDocument.parse(source);
+    expect(doc.preservesFormatting).toBe(true);
+    expect(doc.serialize()).toBe(source);
+  });
 });
