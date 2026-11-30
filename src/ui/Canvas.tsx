@@ -1,4 +1,5 @@
-import { createEffect, createSignal, onCleanup, onMount, Show } from "solid-js";
+import { createEffect, createSignal, For, onCleanup, onMount, Show } from "solid-js";
+import { HANDLES, resizeBox, resizeGeometry, scaleTransform, type Box, type Handle } from "../core/resize";
 import { shapeFromDrag, type DrawTool, type NewShapeStyle, type Point, type ShapeSpec, type Tool } from "../core/shapes";
 import { SVG_NAMESPACE } from "../core/svgDocument";
 import { translateTransform } from "../core/transform";
@@ -35,6 +36,8 @@ interface CanvasProps {
   onSelect: (element: Element | null) => void;
   /** A finished move of `element` by (dx, dy) in its parent's coordinates. */
   onMoved: (element: Element, dx: number, dy: number) => void;
+  /** A finished resize: the attributes to set (null removes). */
+  onResized: (element: Element, changes: Map<string, string | null>) => void;
   onCreate: (spec: ShapeSpec, position: InsertPosition) => void;
   onReady: (api: CanvasApi) => void;
 }
@@ -55,13 +58,50 @@ const CLICK_TOLERANCE = 3;
 type Gesture =
   | { kind: "pan"; last: Point }
   | { kind: "move"; element: Element; parent: Element; start: Point; origin: Point; transform: string | null; moved: boolean }
-  | { kind: "draw"; tool: DrawTool; position: InsertPosition; start: Point; origin: Point; preview: Element; spec: ShapeSpec };
+  | { kind: "draw"; tool: DrawTool; position: InsertPosition; start: Point; origin: Point; preview: Element; spec: ShapeSpec }
+  | { kind: "resize"; element: Element; parent: Element; handle: Handle; from: Box; snapshot: Map<string, string | null>; changes: Map<string, string | null> | null };
+
+/** Attributes a resize may change; snapshotted so the preview can be undone. */
+const RESIZE_ATTRIBUTES = ["transform", "x", "y", "width", "height", "cx", "cy", "r", "rx", "ry", "x1", "y1", "x2", "y2"];
+
+const HANDLE_POSITION: Record<Handle, [number, number]> = {
+  nw: [0, 0], n: [50, 0], ne: [100, 0], e: [100, 50], se: [100, 100], s: [50, 100], sw: [0, 100], w: [0, 50],
+};
 
 function toUser(container: Element, clientX: number, clientY: number): Point | null {
   const matrix = (container as SVGGraphicsElement).getScreenCTM?.();
   if (!matrix) return null;
   const point = new DOMPoint(clientX, clientY).matrixTransform(matrix.inverse());
   return { x: point.x, y: point.y };
+}
+
+/** Axis-aligned bounding box of `element` in the user coordinates of its parent. */
+function boxInParent(element: Element, parent: Element): Box | null {
+  const graphics = element as SVGGraphicsElement;
+  if (typeof graphics.getBBox !== "function") return null;
+  const bbox = graphics.getBBox();
+  const own = graphics.getScreenCTM();
+  const parentMatrix = (parent as SVGGraphicsElement).getScreenCTM?.();
+  if (!own || !parentMatrix) return null;
+  const toParent = parentMatrix.inverse().multiply(own);
+  const corners = [
+    [bbox.x, bbox.y],
+    [bbox.x + bbox.width, bbox.y],
+    [bbox.x, bbox.y + bbox.height],
+    [bbox.x + bbox.width, bbox.y + bbox.height],
+  ].map(([x, y]) => new DOMPoint(x, y).matrixTransform(toParent));
+  const xs = corners.map((p) => p.x);
+  const ys = corners.map((p) => p.y);
+  const x = Math.min(...xs);
+  const y = Math.min(...ys);
+  return { x, y, width: Math.max(...xs) - x, height: Math.max(...ys) - y };
+}
+
+function restoreAttributes(element: Element, snapshot: Map<string, string | null>): void {
+  for (const [name, value] of snapshot) {
+    if (value === null) element.removeAttribute(name);
+    else element.setAttribute(name, value);
+  }
 }
 
 function applySpec(element: Element, spec: ShapeSpec): void {
@@ -192,6 +232,19 @@ export function Canvas(props: CanvasProps) {
     setGesture({ kind: "draw", tool, position, start, origin: { x: event.clientX, y: event.clientY }, preview, spec });
   }
 
+  function startResize(event: PointerEvent, handle: Handle) {
+    const element = props.selected;
+    const parent = element?.parentElement;
+    if (!element || !parent || event.button !== 0) return;
+    event.stopPropagation();
+    event.preventDefault();
+    const from = boxInParent(element, parent);
+    if (!from) return;
+    viewport.setPointerCapture(event.pointerId);
+    const snapshot = new Map(RESIZE_ATTRIBUTES.map((name) => [name, element.getAttribute(name)]));
+    setGesture({ kind: "resize", element, parent, handle, from, snapshot, changes: null });
+  }
+
   function onPointerDown(event: PointerEvent) {
     if (event.button === 1 || (event.button === 0 && spaceHeld())) {
       event.preventDefault();
@@ -213,6 +266,18 @@ export function Canvas(props: CanvasProps) {
       const dy = event.clientY - g.last.y;
       setGesture({ ...g, last: { x: event.clientX, y: event.clientY } });
       setView((v) => ({ ...v, x: v.x + dx, y: v.y + dy }));
+      return;
+    }
+    if (g.kind === "resize") {
+      const point = toUser(g.parent, event.clientX, event.clientY);
+      if (!point) return;
+      restoreAttributes(g.element, g.snapshot);
+      const to = resizeBox(g.from, g.handle, point, event.shiftKey);
+      const changes: Map<string, string | null> =
+        resizeGeometry(g.element, g.from, to) ?? new Map([["transform", scaleTransform(g.snapshot.get("transform") ?? null, g.from, to)]]);
+      restoreAttributes(g.element, changes);
+      g.changes = changes;
+      setTick((t) => t + 1);
       return;
     }
     const moved = Math.hypot(event.clientX - g.origin.x, event.clientY - g.origin.y) > CLICK_TOLERANCE;
@@ -253,6 +318,9 @@ export function Canvas(props: CanvasProps) {
       if (g.transform === null) g.element.removeAttribute("transform");
       else g.element.setAttribute("transform", g.transform);
       if (now) props.onMoved(g.element, now.x - g.start.x, now.y - g.start.y);
+    } else if (g.kind === "resize") {
+      restoreAttributes(g.element, g.snapshot);
+      if (g.changes) props.onResized(g.element, g.changes);
     } else if (g.kind === "draw") {
       g.preview.remove();
       const dragged = Math.hypot(event.clientX - g.origin.x, event.clientY - g.origin.y) > CLICK_TOLERANCE;
@@ -310,7 +378,19 @@ export function Canvas(props: CanvasProps) {
           <div
             class="selection-box"
             style={{ left: `${rect().x}px`, top: `${rect().y}px`, width: `${rect().width}px`, height: `${rect().height}px` }}
-          />
+          >
+            <Show when={props.tool === "select" && props.selected !== props.root && gesture()?.kind !== "move"}>
+              <For each={HANDLES}>
+                {(handle) => (
+                  <div
+                    class={`handle handle-${handle}`}
+                    style={{ left: `${HANDLE_POSITION[handle][0]}%`, top: `${HANDLE_POSITION[handle][1]}%` }}
+                    onPointerDown={(event) => startResize(event, handle)}
+                  />
+                )}
+              </For>
+            </Show>
+          </div>
         )}
       </Show>
       <Show when={!props.root}>

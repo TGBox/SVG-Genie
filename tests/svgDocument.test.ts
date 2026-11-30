@@ -2,7 +2,7 @@ import { fixture } from "./fixtures";
 import { describe, expect, it } from "vitest";
 import { DeleteElementCommand, InsertElementCommand, SetPropertyCommand, SetTextCommand } from "../src/core/commands";
 import { History } from "../src/core/history";
-import { blankSvgSource, SVG_NAMESPACE, SvgDocument, SvgParseError } from "../src/core/svgDocument";
+import { blankSvgSource, longestIncreasingRun, SVG_NAMESPACE, SvgDocument, SvgParseError } from "../src/core/svgDocument";
 
 const FIXTURES = ["youtube-logotype.svg", "youtube-badge.svg", "shield-icon.svg"];
 
@@ -134,14 +134,65 @@ describe("SvgDocument", () => {
     expect(doc.serialize()).toBe(`<svg xmlns="${SVG_NAMESPACE}">\n  <text x="1">A &lt; B</text>\n</svg>`);
   });
 
-  it("falls back to full serialization when an element was moved", () => {
+  it("moves a reordered element without touching the rest", () => {
     const source = fixture("shield-icon.svg");
     const doc = SvgDocument.parse(source);
     const [first, second] = Array.from(doc.root.querySelectorAll("polygon"));
     doc.root.insertBefore(second, first);
     const saved = doc.serialize();
-    expect(saved.indexOf("160,160")).toBeLessThan(saved.indexOf("256,64"));
-    expect(SvgDocument.parse(saved).root.querySelectorAll("polygon")).toHaveLength(2);
+    const lines = source.split("\n");
+    const v = lines.findIndex((l) => l.includes("160,160"));
+    const rect = lines.findIndex((l) => l.includes("<rect"));
+    // The V-shape moves, byte for byte, to just after the rectangle; nothing else changes.
+    const expected = [...lines];
+    const [moved] = expected.splice(v, 1);
+    expected.splice(rect + 1, 0, moved);
+    expect(saved).toBe(expected.join("\n"));
+  });
+
+  it("moves an element into another group and keeps its attribute changes", () => {
+    const source = `<svg xmlns="${SVG_NAMESPACE}">\n  <g id="a">\n    <rect id="r" fill="red"/>\n  </g>\n  <g id="b">\n    <circle/>\n  </g>\n</svg>\n`;
+    const doc = SvgDocument.parse(source);
+    const rect = doc.root.querySelector("#r")!;
+    rect.setAttribute("fill", "blue");
+    doc.root.querySelector("#b")!.appendChild(rect);
+    expect(doc.serialize()).toBe(
+      `<svg xmlns="${SVG_NAMESPACE}">\n  <g id="a">\n  </g>\n  <g id="b">\n    <circle/>\n    <rect id="r" fill="blue"/>\n  </g>\n</svg>\n`,
+    );
+  });
+
+  it("moves a group with its nested changes and new children", () => {
+    const source = `<svg xmlns="${SVG_NAMESPACE}">\n  <g id="a">\n    <rect  x="1"/>\n  </g>\n  <circle/>\n</svg>`;
+    const doc = SvgDocument.parse(source);
+    const group = doc.root.querySelector("#a")!;
+    group.querySelector("rect")!.setAttribute("x", "2");
+    group.appendChild(document.createElementNS(SVG_NAMESPACE, "line"));
+    doc.root.appendChild(group);
+    expect(doc.serialize()).toBe(`<svg xmlns="${SVG_NAMESPACE}">\n  <circle/>\n  <g id="a">\n    <rect  x="2"/>\n    <line/>\n  </g>\n</svg>`);
+  });
+
+  it("keeps an element that was moved out of a deleted group", () => {
+    const source = `<svg xmlns="${SVG_NAMESPACE}">\n  <g id="a">\n    <rect id="r"/>\n    <circle/>\n  </g>\n</svg>\n`;
+    const doc = SvgDocument.parse(source);
+    const group = doc.root.querySelector("#a")!;
+    doc.root.appendChild(doc.root.querySelector("#r")!);
+    group.remove();
+    expect(doc.serialize()).toBe(`<svg xmlns="${SVG_NAMESPACE}">\n  <rect id="r"/>\n</svg>\n`);
+  });
+
+  it("opens a self-closing group to insert into it", () => {
+    const source = `<svg xmlns="${SVG_NAMESPACE}">\n  <g id="a" />\n</svg>`;
+    const doc = SvgDocument.parse(source);
+    doc.root.querySelector("#a")!.appendChild(document.createElementNS(SVG_NAMESPACE, "rect"));
+    expect(doc.serialize()).toBe(`<svg xmlns="${SVG_NAMESPACE}">\n  <g id="a">\n    <rect/>\n  </g>\n</svg>`);
+    expect(doc.lastSaveMode).toBe("patch");
+  });
+
+  it("moves only one element when the last becomes the first", () => {
+    const source = `<svg xmlns="${SVG_NAMESPACE}">\n  <a/>\n  <b/>\n  <c/>\n</svg>`;
+    const doc = SvgDocument.parse(source);
+    doc.root.insertBefore(doc.root.lastElementChild!, doc.root.firstElementChild);
+    expect(doc.serialize()).toBe(`<svg xmlns="${SVG_NAMESPACE}">\n  <c/>\n  <a/>\n  <b/>\n</svg>`);
   });
 
   it("keeps the order of several new elements at the same spot", () => {
@@ -155,5 +206,16 @@ describe("SvgDocument", () => {
     }
     expect(doc.serialize()).toMatch(/<rect\/>\n  <circle\/>\n  <line\/>/);
     expect(shield.serialize()).toMatch(/\/>\n  <rect\/>\n  <circle\/>\n<\/svg>/);
+  });
+});
+
+describe("longestIncreasingRun", () => {
+  it.each([
+    [[0, 1, 2], [0, 1, 2]],
+    [[2, 0, 1], [1, 2]],
+    [[1, 0], [1]],
+    [[], []],
+  ])("finds the kept positions in %j", (values, expected) => {
+    expect([...longestIncreasingRun(values)].sort()).toEqual(expected);
   });
 });

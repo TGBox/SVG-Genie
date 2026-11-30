@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js";
 import { normalizeWithCanvas } from "./core/color";
-import { DeleteElementCommand, InsertElementCommand, SetAttributesCommand } from "./core/commands";
+import { DeleteElementCommand, InsertElementCommand, MoveElementCommand, SetAttributesCommand } from "./core/commands";
 import { History, type Command } from "./core/history";
 import { niceNumber, type NewShapeStyle, type ShapeSpec, type Tool } from "./core/shapes";
 import { collectStyleRules, type StyleRule } from "./core/styleResolver";
@@ -27,7 +27,7 @@ import { Canvas, type CanvasApi, type InsertPosition } from "./ui/Canvas";
 import { IcoExportDialog } from "./ui/IcoExportDialog";
 import { LayerTree } from "./ui/LayerTree";
 import { NewFileDialog } from "./ui/NewFileDialog";
-import { PropertiesPanel } from "./ui/PropertiesPanel";
+import { PropertiesPanel, type ArrangeDirection } from "./ui/PropertiesPanel";
 import { SymbolPicker } from "./ui/SymbolPicker";
 
 interface Session {
@@ -158,6 +158,7 @@ export function App() {
   function execute(command: Command) {
     history()?.execute(command);
     bump();
+    info(command.label);
   }
 
   function afterHistoryStep(command: Command | null) {
@@ -233,6 +234,27 @@ export function App() {
     insert(copy, { container: element.parentElement, before: element.nextSibling }, "Dupliziert");
   }
 
+  function moveElement(element: Element, parent: Element, before: Node | null, label?: string) {
+    execute(new MoveElementCommand(element, parent, before, label));
+    setSelected(element);
+  }
+
+  /** Changes the stacking order among siblings (later siblings are drawn on top). */
+  function arrange(direction: ArrangeDirection) {
+    const element = selected();
+    const parent = element?.parentElement;
+    if (!element || !parent || element === session()?.doc.root) return;
+    const next = element.nextElementSibling;
+    const previous = element.previousElementSibling;
+    const target =
+      direction === "front" ? (next ? { before: null } : null)
+      : direction === "forward" ? (next ? { before: next.nextSibling } : null)
+      : direction === "backward" ? (previous ? { before: previous } : null)
+      : previous ? { before: parent.firstElementChild } : null;
+    const labels = { front: "Ganz nach vorne", forward: "Nach vorne", backward: "Nach hinten", back: "Ganz nach hinten" };
+    if (target) moveElement(element, parent, target.before, labels[direction]);
+  }
+
   function deleteSelected() {
     const element = selected();
     const s = session();
@@ -282,6 +304,9 @@ export function App() {
       const step = unit() * (event.shiftKey ? 10 : 1);
       const [dx, dy] = arrows[key];
       moveSelected(element, dx * step, dy * step);
+    } else if (event.key === "PageUp" || event.key === "PageDown" || event.key === "Home" || event.key === "End") {
+      event.preventDefault();
+      arrange(({ PageUp: "forward", PageDown: "backward", Home: "back", End: "front" } as const)[event.key]);
     } else if (toolForKey && session()) {
       setTool(toolForKey.tool);
     } else if (event.key === "Delete" || event.key === "Backspace") {
@@ -413,7 +438,14 @@ export function App() {
         <h2>Ebenen</h2>
         <Show when={session()}>
           {(s) => (
-            <LayerTree root={s().doc.root} selected={selected()} revision={revision()} onSelect={setSelected} onToggleHidden={toggleHidden} />
+            <LayerTree
+              root={s().doc.root}
+              selected={selected()}
+              revision={revision()}
+              onSelect={setSelected}
+              onToggleHidden={toggleHidden}
+              onMove={(element, parent, before) => moveElement(element, parent, before)}
+            />
           )}
         </Show>
       </aside>
@@ -429,6 +461,7 @@ export function App() {
           defaultFontSize={() => unit() * 8}
           onSelect={setSelected}
           onMoved={moveSelected}
+          onResized={(element, changes) => execute(new SetAttributesCommand(element, changes, "Größe ändern"))}
           onCreate={createShape}
           onReady={(api) => (canvas = api)}
         />
@@ -447,6 +480,7 @@ export function App() {
             onSelect={setSelected}
             onDelete={deleteSelected}
             onDuplicate={duplicateSelected}
+            onArrange={arrange}
           />
         </Show>
       </aside>

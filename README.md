@@ -2,7 +2,7 @@
 
 Ein schneller, schlanker SVG-Editor für die alltäglichen Handgriffe: Farben ändern, Strichdicke und Strichart anpassen, Teile löschen. Ohne Ladezeiten, ohne Werbung.
 
-## Funktionen (v0.3.0)
+## Funktionen (v0.4.0)
 
 **Bearbeiten (Stufe 1)**
 - SVG öffnen (Dialog, Drag & Drop, „Öffnen mit…“), neue Datei mit Größen-Vorlagen
@@ -10,6 +10,8 @@ Ein schneller, schlanker SVG-Editor für die alltäglichen Handgriffe: Farben ä
 - Auswahl per Klick im Bild oder im Ebenenbaum; Klick in eine ausgewählte Gruppe verschiebt die ganze Gruppe, „↑“ wählt das übergeordnete Element
 - Füllung, Strich, Strichdicke, Strichart, Linienenden, Linienecken, Deckkraft; Herkunft jedes Werts sichtbar (Attribut, Inline-Stil, CSS-Regel, geerbt von …)
 - Verschieben per Ziehen oder Pfeiltasten (Umschalt: 10×), Duplizieren, Löschen, Ebenen nur in der Ansicht ausblenden
+- Größe ändern über 8 Ziehpunkte (Umschalt: Seitenverhältnis halten); Rechteck, Ellipse, Kreis, Linie und Bild bekommen direkt neue Maße, andere Elemente eine Skalierung
+- Ebenen per Drag & Drop umsortieren oder in Gruppen verschieben; Anordnen nach vorne/hinten
 - Rückgängig/Wiederholen
 
 **Zeichnen (Stufe 2)**
@@ -20,7 +22,7 @@ Ein schneller, schlanker SVG-Editor für die alltäglichen Handgriffe: Farben ä
 - Text: Inhalt, Schriftgröße, Schriftart, Schriftstärke; Positions- und Größenfelder für Rechteck, Kreis, Ellipse, Linie, Text
 
 **Speichern und Export**
-- **Minimaler Diff:** geänderte Attribute, geänderter Text, gelöschte und neue Elemente werden gezielt im Quelltext geändert, alles andere bleibt Byte für Byte erhalten (inkl. Kodierung UTF-8, UTF-8 mit BOM, ISO-8859-1). Nur bei umsortierten Elementen wird die Datei neu formatiert.
+- **Minimaler Diff:** geänderte Attribute, geänderter Text, gelöschte, neue und verschobene Elemente werden gezielt im Quelltext geändert, alles andere bleibt Byte für Byte erhalten (inkl. Kodierung UTF-8, UTF-8 mit BOM, ISO-8859-1). Verschobene Elemente behalten ihre ursprüngliche Schreibweise. Abgesichert durch einen Zufallstest mit 30 Szenarien.
 - **ICO-Export** (Rust/resvg) mit wählbaren Größen von 16 bis 256 px und Vorschau
 
 ## Tech-Stack
@@ -60,6 +62,8 @@ Rust-Tests: `cd src-tauri && cargo test`
 | V, R, E, L, T | Auswählen, Rechteck, Ellipse, Linie, Text |
 | Pfeiltasten (Umschalt) | Element um 1 (10) Einheiten verschieben |
 | Strg+D | Duplizieren |
+| Bild auf / Bild ab | Eine Ebene nach vorne / hinten |
+| Ende / Pos1 | Ganz nach vorne / hinten |
 | Entf | Ausgewähltes Element löschen |
 | Esc | Werkzeug beenden bzw. Auswahl aufheben |
 | 0 oder Strg+0 | Einpassen |

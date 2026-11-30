@@ -96,6 +96,40 @@ function widenToLine(source: string, from: number, to: number): [number, number]
   return [lineStart, lineEnd];
 }
 
+class PatchImpossible extends Error {}
+
+/**
+ * Applies non-overlapping edits that lie within [from, to) of `source` and returns that range.
+ * Back to front; for equal starts, replacements before insertions so offsets stay valid.
+ */
+function applyEdits(source: string, edits: readonly Edit[], from: number, to: number): string {
+  let result = source.slice(from, to);
+  for (const edit of [...edits].sort((a, b) => b.from - a.from || b.to - a.to)) {
+    result = result.slice(0, edit.from - from) + edit.text + result.slice(edit.to - from);
+  }
+  return result;
+}
+
+/** Positions (into `values`) of one longest strictly increasing subsequence. */
+export function longestIncreasingRun(values: readonly number[]): Set<number> {
+  const tails: number[] = []; // tails[k] = position of the smallest tail of a run of length k+1
+  const previous: number[] = new Array(values.length).fill(-1);
+  values.forEach((value, i) => {
+    let lo = 0;
+    let hi = tails.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (values[tails[mid]] < value) lo = mid + 1;
+      else hi = mid;
+    }
+    if (lo > 0) previous[i] = tails[lo - 1];
+    tails[lo] = i;
+  });
+  const run = new Set<number>();
+  for (let i = tails.at(-1) ?? -1; i >= 0; i = previous[i]) run.add(i);
+  return run;
+}
+
 /** Removes editor-only attributes from an element and its descendants. */
 export function stripEditorAttributes(root: Element): void {
   for (const element of elementsInOrder(root)) {
@@ -122,6 +156,8 @@ export class SvgDocument {
   private readonly originals: OriginalElement[];
   private readonly indexOf = new WeakMap<Element, number>();
   private readonly liveByIndex: Element[];
+  /** Indices of each original element's original child elements. */
+  private readonly originalChildren: number[][];
 
   private constructor(
     readonly source: string,
@@ -136,6 +172,9 @@ export class SvgDocument {
       parentIndex: element.parentElement ? (parsedIndex.get(element.parentElement) ?? -1) : -1,
       text: textOnlyContent(element),
     }));
+
+    this.originalChildren = this.originals.map(() => []);
+    this.originals.forEach((original, index) => original.parentIndex >= 0 && this.originalChildren[original.parentIndex].push(index));
 
     this.root = ownerDocument.importNode(parsedRoot, true);
     this.liveByIndex = elementsInOrder(this.root);
@@ -176,77 +215,118 @@ export class SvgDocument {
     return this.indexOf.has(element);
   }
 
+  /** How the last {@link serialize} call produced its text (for diagnostics and tests). */
+  lastSaveMode: "patch" | "full" | null = null;
+
   serialize(): string {
     const patched = this.spans ? this.tryPatch(this.spans) : null;
+    this.lastSaveMode = patched === null ? "full" : "patch";
     return patched ?? this.serializeFully();
   }
 
-  private isAttached(element: Element): boolean {
-    return element === this.root || this.root.contains(element);
-  }
-
-  /** Returns null when the tree contains changes that patches cannot express (e.g. moved elements). */
-  private tryPatch(spans: ElementSpan[]): string | null {
-    const edits: Edit[] = [];
-    const insertions = new Map<number, Edit>();
-
+  /**
+   * Original elements that no longer stand where they were: their parent changed, or they
+   * were reordered among their siblings. For reordering, the longest run of siblings that
+   * kept their relative order stays put, so swapping two elements moves just one of them.
+   */
+  private findMoved(): Set<Element> {
+    const moved = new Set<Element>();
+    const parents = new Set<Element>();
     for (const element of elementsInOrder(this.root)) {
       const index = this.indexOf.get(element);
-      const parent = element.parentElement;
-      if (index !== undefined) {
-        if (element !== this.root && this.indexOf.get(parent!) !== this.originals[index].parentIndex) return null;
-        if (this.isReordered(element, index)) return null;
-        const textEdit = this.textEdit(element, index, spans[index]);
-        if (textEdit === null) return null;
-        if (textEdit) edits.push(textEdit);
-      } else if (parent && this.indexOf.has(parent)) {
-        // Outermost new element: inserted as a whole; its new descendants are serialized with it.
-        const insertion = this.insertionFor(element, spans);
-        if (!insertion) return null;
-        // Several new elements at the same spot keep their document order.
-        const sameSpot = insertions.get(insertion.from);
-        if (sameSpot) sameSpot.text += insertion.text;
-        else insertions.set(insertion.from, insertion);
-      }
+      if (index === undefined || element === this.root) continue;
+      const parent = element.parentElement!;
+      if (this.indexOf.get(parent) !== this.originals[index].parentIndex) moved.add(element);
+      else parents.add(parent);
     }
-    edits.push(...insertions.values());
+    for (const parent of parents) {
+      const children = Array.from(parent.children).filter((child) => this.indexOf.has(child) && !moved.has(child));
+      const stay = longestIncreasingRun(children.map((child) => this.indexOf.get(child)!));
+      children.forEach((child, i) => !stay.has(i) && moved.add(child));
+    }
+    return moved;
+  }
 
-    const removed = new Set<number>();
-    this.liveByIndex.forEach((element, index) => {
-      if (!this.isAttached(element)) {
-        removed.add(index);
+  /** Returns null when the tree contains changes that patches cannot express. */
+  private tryPatch(spans: ElementSpan[]): string | null {
+    const edits: Edit[] = [];
+    const moved = this.findMoved();
+    /** Original elements that keep their place; everything else is (re)inserted as markup. */
+    const stays = (element: Element) => this.indexOf.has(element) && !moved.has(element);
+
+    /** Collects the edits for `element` and its subtree into `into`. */
+    const visit = (element: Element, into: Edit[]) => {
+      const index = this.indexOf.get(element)!;
+      if (spans[index].selfClosing && (element.children.length > 0 || (element.textContent ?? "") !== "")) {
+        into.push(expandSelfClosing(element, index));
         return;
       }
+      const textEdit = this.textEdit(element, index, spans[index]);
+      if (textEdit === null) throw new PatchImpossible();
+      if (textEdit) into.push(textEdit);
       const changes = diffAttributes(this.originals[index].attributes, readAttributes(element));
       if (changes.size > 0) {
         const span = spans[index];
         const tag = this.source.slice(span.start, span.startTagEnd);
-        edits.push({ from: span.start, to: span.startTagEnd, text: patchStartTag(tag, changes) });
+        into.push({ from: span.start, to: span.startTagEnd, text: patchStartTag(tag, changes) });
       }
-    });
+      // Original children that were removed or moved elsewhere disappear from here.
+      for (const childIndex of this.originalChildren[index]) {
+        const child = this.liveByIndex[childIndex];
+        if (child.parentElement !== element || moved.has(child)) {
+          const span = spans[childIndex];
+          const [from, to] = widenToLine(this.source, span.start, span.end);
+          into.push({ from, to, text: "" });
+        }
+      }
+      const insertions = new Map<number, Edit>();
+      for (const child of Array.from(element.children)) {
+        if (stays(child)) {
+          visit(child, into);
+          continue;
+        }
+        const insertion = this.insertionFor(child, spans, stays, markupOf(child));
+        if (!insertion) throw new PatchImpossible();
+        // Several elements at the same spot keep their document order.
+        const sameSpot = insertions.get(insertion.from);
+        if (sameSpot) sameSpot.text += insertion.text;
+        else insertions.set(insertion.from, insertion);
+      }
+      into.push(...insertions.values());
+    };
 
-    for (const index of removed) {
-      // Only the outermost removed element needs a patch; its descendants go with it.
-      if (removed.has(this.originals[index].parentIndex)) continue;
+    /** Markup for a new or moved element; moved ones keep their original text, with their own changes applied. */
+    const markupOf = (element: Element): string => {
+      const index = this.indexOf.get(element);
+      if (index === undefined || this.originals[index].parentIndex < 0) return serializeElement(element);
       const span = spans[index];
-      const [from, to] = widenToLine(this.source, span.start, span.end);
-      edits.push({ from, to, text: "" });
+      const inner: Edit[] = [];
+      visit(element, inner);
+      return applyEdits(this.source, inner, span.start, span.end);
+    };
+
+    /** Rewrites `<g/>` as `<g>…</g>` around its new content. */
+    const expandSelfClosing = (element: Element, index: number): Edit => {
+      const span = spans[index];
+      const changes = diffAttributes(this.originals[index].attributes, readAttributes(element));
+      const openTag = patchStartTag(this.source.slice(span.start, span.startTagEnd), changes).replace(/\s*\/>$/, ">");
+      const indent = indentationAt(this.source, span.start);
+      const childIndent = indent + indentStep(this.source);
+      const content =
+        element.children.length > 0
+          ? Array.from(element.children).map((child) => "\n" + childIndent + markupOf(child)).join("") + "\n" + indent
+          : escapeText(element.textContent ?? "");
+      return { from: span.start, to: span.end, text: `${openTag}${content}</${span.name}>` };
+    };
+
+    try {
+      visit(this.root, edits);
+    } catch (e) {
+      if (e instanceof PatchImpossible) return null;
+      throw e;
     }
 
-    // Apply back to front; for equal starts, replacements before insertions so offsets stay valid.
-    edits.sort((a, b) => b.from - a.from || b.to - a.to);
-    let result = this.source;
-    for (const edit of edits) {
-      result = result.slice(0, edit.from) + edit.text + result.slice(edit.to);
-    }
-    return result;
-  }
-
-  /** True if an original sibling that came later in the file now stands before `element`. */
-  private isReordered(element: Element, index: number): boolean {
-    let previous = element.previousElementSibling;
-    while (previous && !this.indexOf.has(previous)) previous = previous.previousElementSibling;
-    return previous !== null && this.indexOf.get(previous)! > index;
+    return applyEdits(this.source, edits, 0, this.source.length);
   }
 
   /** Patch for a changed text content; `undefined` if unchanged, `null` if it cannot be patched. */
@@ -259,17 +339,16 @@ export class SvgDocument {
   }
 
   /** Where and how to insert a new element next to its nearest original siblings. */
-  private insertionFor(element: Element, spans: ElementSpan[]): Edit | null {
-    const markup = serializeElement(element);
+  private insertionFor(element: Element, spans: ElementSpan[], stays: (element: Element) => boolean, markup: string): Edit | null {
     let previous = element.previousElementSibling;
-    while (previous && !this.indexOf.has(previous)) previous = previous.previousElementSibling;
+    while (previous && !stays(previous)) previous = previous.previousElementSibling;
     if (previous) {
       const span = spans[this.indexOf.get(previous)!];
       return { from: span.end, to: span.end, text: "\n" + indentationAt(this.source, span.start) + markup };
     }
 
     let next = element.nextElementSibling;
-    while (next && !this.indexOf.has(next)) next = next.nextElementSibling;
+    while (next && !stays(next)) next = next.nextElementSibling;
     if (next) {
       const span = spans[this.indexOf.get(next)!];
       if (startsLine(this.source, span.start)) {
