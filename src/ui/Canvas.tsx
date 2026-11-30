@@ -496,7 +496,11 @@ export function Canvas(props: CanvasProps) {
     viewport.setPointerCapture(event.pointerId);
     if (props.tool === "select") startMove(event, hitElement(event));
     else if (props.tool === "picker") props.onPick(hitElement(event), event.shiftKey);
-    else if (props.tool === "node") props.onSelect(hitElement(event));
+    else if (props.tool === "node") {
+      // A miss next to the path (e.g. the first click of a double-click on its outline) keeps the selection.
+      const hit = hitElement(event);
+      if (hit) props.onSelect(hit);
+    }
     else if (props.tool === "pen") penDown(event);
     else if (props.tool === "freehand") startFreehand(event);
     else if (props.tool === "fill") {

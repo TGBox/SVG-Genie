@@ -801,3 +801,36 @@ button.pipette {
   background: var(--accent);
   pointer-events: none;
 }
+
+/* Collapsible sections in the side panel */
+.panel-section {
+  margin-bottom: 10px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--border);
+}
+
+.panel-section > summary {
+  cursor: pointer;
+  list-style: none;
+  padding: 2px 0 6px;
+  user-select: none;
+}
+
+.panel-section > summary::-webkit-details-marker {
+  display: none;
+}
+
+.panel-section > summary::before {
+  content: "▸";
+  display: inline-block;
+  width: 14px;
+  color: var(--muted);
+}
+
+.panel-section[open] > summary::before {
+  content: "▾";
+}
+
+.panel-section-body .arrange-row + .arrange-row {
+  margin-top: 6px;
+}

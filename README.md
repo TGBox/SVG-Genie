@@ -61,7 +61,7 @@ Ein schneller, schlanker SVG-Editor für die alltäglichen Handgriffe: Farben ä
 
 - **Frontend:** TypeScript (strict), [Solid](https://www.solidjs.com/), Vite
 - **Backend:** Rust, [Tauri 2](https://tauri.app/) (Datei-I/O, Kodierung, Dialoge)
-- **Tests:** Vitest (jsdom) und `cargo test`
+- **Tests:** Vitest (jsdom), Playwright (Oberfläche in Chromium) und `cargo test`
 - **CI/CD:** GitHub Actions
 
 ## Voraussetzungen (Windows)
@@ -76,12 +76,17 @@ Ein schneller, schlanker SVG-Editor für die alltäglichen Handgriffe: Farben ä
 npm install
 npm run app        # Desktop-App im Entwicklungsmodus (Tauri)
 npm run dev        # Nur die Oberfläche im Browser (ohne Dateisystem, Speichern = Download)
-npm test           # Frontend-Tests
+npm test           # Frontend-Tests (Vitest)
+npm run e2e        # Oberflächentests im Browser (Playwright; beim ersten Mal: npx playwright install chromium)
 npm run typecheck
 npm run app:build  # Installer bauen (NSIS/MSI) inkl. Dateizuordnung für .svg
 ```
 
 Rust-Tests: `cd src-tauri && cargo test`
+
+## Release
+
+Jeder Versions-Tag (`v*`, legen die Git-Hooks beim Commit an) startet nach `git push --follow-tags` den Workflow **Release**: Er baut auf Windows den Installer (`.msi` und `-setup.exe`) und legt einen Release-Entwurf auf GitHub an. Den Entwurf prüfen und veröffentlichen. Ein Testbuild ohne Tag lässt sich im Tab *Actions* über „Run workflow“ starten; die Installer liegen dann als Artefakt am Lauf.
 
 ## Tastenkürzel
 
@@ -112,6 +117,7 @@ src/ui/          Solid-Komponenten: Canvas, Ebenenbaum, Eigenschaften, Dialoge, 
 src/platform/    Dateizugriff (Tauri bzw. Browser-Fallback)
 src-tauri/       Rust-Backend: Datei-I/O mit Kodierung, ICO-Export
 tests/fixtures/  Echte SVG-Dateien als Testkorpus
+e2e/             Oberflächentests (Playwright)
 ```
 
 Das Projekt-Konzept steht im One-Pager; alle vier Stufen der Roadmap sind umgesetzt, dazu das Farb-Paket.

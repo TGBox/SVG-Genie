@@ -52,6 +52,7 @@ import { ColorPalette } from "./ui/ColorPalette";
 import { LayerTree } from "./ui/LayerTree";
 import { NewFileDialog } from "./ui/NewFileDialog";
 import { PropertiesPanel, type ArrangeDirection } from "./ui/PropertiesPanel";
+import { Section } from "./ui/Section";
 import { SymbolPicker } from "./ui/SymbolPicker";
 import { isTextEntry } from "./ui/keyboard";
 
@@ -662,6 +663,10 @@ export function App() {
     }
   }
 
+  // Registered synchronously: cleanups added after an await would have no owner.
+  let unlistenDrop: (() => void) | null = null;
+  onCleanup(() => unlistenDrop?.());
+
   onMount(async () => {
     window.addEventListener("keydown", onKeyDown);
     const onCopy = (event: ClipboardEvent) => copySelection(event, false);
@@ -677,8 +682,7 @@ export function App() {
     });
     try {
       await guardWindowClose(dirty);
-      const unlisten = await onSvgDropped(openPath);
-      onCleanup(unlisten);
+      unlistenDrop = await onSvgDropped(openPath);
       const initial = await launchFile();
       if (initial) await openPath(initial);
     } catch (error) {
@@ -866,27 +870,14 @@ export function App() {
             </Show>
           </div>
         </Show>
-        <Show when={selection().length > 0 && tool() !== "node"}>
-          <div class="geometry-tools">
-            <span class="prop-label">
-              Geometrie{selection().length > 1 ? ` · ${selection().length} Elemente` : " · Umschalt+Klick für mehr"}
-            </span>
-            <div class="arrange-row">
-              <button disabled={selection().length < 2} title="Vereinigen: alle Flächen zu einer" onClick={() => combine("union")}>∪</button>
-              <button disabled={selection().length < 2} title="Differenz: unterste Form minus die übrigen" onClick={() => combine("difference")}>∖</button>
-              <button disabled={selection().length < 2} title="Schnittmenge: nur die gemeinsame Fläche" onClick={() => combine("intersection")}>∩</button>
-              <button disabled={selection().length < 2} title="Ausschluss: nur Flächen, die sich nicht überlappen" onClick={() => combine("exclusion")}>⊻</button>
-            </div>
-            <div class="arrange-row">
-              <button title="Striche in Flächen umwandeln und alles Berührende verbinden" onClick={() => runOperation((ops) => ops.joinStrokes(selection()))}>
-                Striche verbinden
-              </button>
-            </div>
-          </div>
+        <Show when={tool() === "node" && canConvert()}>
+          <p class="hint">Nur Pfade haben Knoten.</p>
+          <button class="wide-button" onClick={convertToPath}>
+            In Pfad umwandeln
+          </button>
         </Show>
         <Show when={outermostSelection().length > 0 && tool() === "select"}>
-          <div class="geometry-tools">
-            <span class="prop-label">Drehen, Spiegeln, Gruppieren</span>
+          <Section id="arrange" title="Anordnen">
             <div class="arrange-row">
               <button title="90° gegen den Uhrzeigersinn" onClick={() => turnSelection("rotate-left")}>⟲</button>
               <button title="90° im Uhrzeigersinn" onClick={() => turnSelection("rotate-right")}>⟳</button>
@@ -913,12 +904,27 @@ export function App() {
                 <button title="Vertikal gleichmäßig verteilen" onClick={() => distributeSelection(false)}>Vertikal verteilen</button>
               </div>
             </Show>
-          </div>
+          </Section>
         </Show>
-        <Show when={canConvert()}>
-          <button class="wide-button" title="Für Knotenbearbeitung in einen Pfad umwandeln" onClick={convertToPath}>
-            In Pfad umwandeln
-          </button>
+        <Show when={selection().length > 0 && tool() !== "node"}>
+          <Section id="geometry" title={<>Geometrie <span class="muted">{selection().length > 1 ? `· ${selection().length} Elemente` : "· Umschalt+Klick für mehr"}</span></>}>
+            <div class="arrange-row">
+              <button disabled={selection().length < 2} title="Vereinigen: alle Flächen zu einer" onClick={() => combine("union")}>∪</button>
+              <button disabled={selection().length < 2} title="Differenz: unterste Form minus die übrigen" onClick={() => combine("difference")}>∖</button>
+              <button disabled={selection().length < 2} title="Schnittmenge: nur die gemeinsame Fläche" onClick={() => combine("intersection")}>∩</button>
+              <button disabled={selection().length < 2} title="Ausschluss: nur Flächen, die sich nicht überlappen" onClick={() => combine("exclusion")}>⊻</button>
+            </div>
+            <div class="arrange-row">
+              <button title="Striche in Flächen umwandeln und alles Berührende verbinden" onClick={() => runOperation((ops) => ops.joinStrokes(selection()))}>
+                Striche verbinden
+              </button>
+              <Show when={canConvert()}>
+                <button title="Für Knotenbearbeitung in einen Pfad umwandeln" onClick={convertToPath}>
+                  In Pfad umwandeln
+                </button>
+              </Show>
+            </div>
+          </Section>
         </Show>
         <Show when={session() && selected()} keyed fallback={<p class="hint">Ein Element im Bild oder in den Ebenen anklicken.</p>}>
           <PropertiesPanel
