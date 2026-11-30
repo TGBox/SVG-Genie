@@ -1,6 +1,9 @@
-import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show } from "solid-js";
 import { normalizeWithCanvas } from "./core/color";
-import { DeleteElementCommand, InsertElementCommand, MoveElementCommand, SetAttributesCommand } from "./core/commands";
+import { DeleteElementCommand, InsertElementCommand, MoveElementCommand, ReplaceElementCommand, SetAttributesCommand } from "./core/commands";
+import { cornerNode, deleteNode, smoothNode, type NodeRef } from "./core/nodeEdit";
+import { GEOMETRY_ATTRIBUTES, shapeToPathData } from "./core/pathBuild";
+import { parsePath, serializePath, type Subpath } from "./core/pathData";
 import { History, type Command } from "./core/history";
 import { niceNumber, type NewShapeStyle, type ShapeSpec, type Tool } from "./core/shapes";
 import { collectStyleRules, type StyleRule } from "./core/styleResolver";
@@ -50,6 +53,9 @@ const TOOLS: readonly { tool: Tool; icon: string; label: string; key: string }[]
   { tool: "ellipse", icon: "◯", label: "Ellipse (Umschalt: Kreis)", key: "E" },
   { tool: "line", icon: "╱", label: "Linie (Umschalt: 45°-Schritte)", key: "L" },
   { tool: "text", icon: "T", label: "Text", key: "T" },
+  { tool: "pen", icon: "✒", label: "Zeichenstift: Klicken = Ecke, Ziehen = Kurve, Enter/Doppelklick = fertig, Klick auf Startpunkt = schließen", key: "P" },
+  { tool: "freehand", icon: "✎", label: "Freihand", key: "F" },
+  { tool: "node", icon: "◇", label: "Knoten bearbeiten (Doppelklick auf Pfad: Knoten einfügen)", key: "N" },
 ];
 
 /** Elements that can hold drawn shapes. */
@@ -69,7 +75,11 @@ export function App() {
   const [dialog, setDialog] = createSignal<"new" | "ico" | "symbols" | null>(null);
   /** The text element just created, whose text field should get the focus. */
   const [freshText, setFreshText] = createSignal<Element | null>(null);
+  /** The node selected in node-editing mode. */
+  const [activeNode, setActiveNode] = createSignal<NodeRef | null>(null);
   let canvas: CanvasApi | null = null;
+
+  createEffect(on(selected, () => setActiveNode(null), { defer: true }));
 
   const bump = () => setRevision((r) => r + 1);
   const dirty = createMemo(() => {
@@ -200,6 +210,59 @@ export function App() {
     }
     insert(element, position, `${spec.tag === "text" ? "Text" : "Form"} eingefügt`);
   }
+
+  /** Adds a pen or freehand path; open paths get a stroke so they stay visible. */
+  function createPath(d: string, closed: boolean, position: InsertPosition) {
+    const style = shapeStyle();
+    const path = document.createElementNS(SVG_NAMESPACE, "path");
+    path.setAttribute("d", d);
+    const strokeColor = style.stroke !== "none" ? style.stroke : closed ? "none" : style.fill === "none" ? "#000000" : style.fill;
+    path.setAttribute("fill", closed ? style.fill : "none");
+    if (strokeColor !== "none") {
+      path.setAttribute("stroke", strokeColor);
+      path.setAttribute("stroke-width", String(style.strokeWidth));
+      path.setAttribute("stroke-linecap", "round");
+      path.setAttribute("stroke-linejoin", "round");
+    }
+    insert(path, position, "Pfad gezeichnet");
+  }
+
+  function editPath(path: Element, d: string, label: string) {
+    execute(new SetAttributesCommand(path, new Map([["d", d]]), label));
+  }
+
+  /** Applies a node operation to the active node of the selected path. */
+  function editActiveNode(operation: (subpaths: Subpath[], ref: NodeRef) => Subpath[], label: string) {
+    const path = selected();
+    const ref = activeNode();
+    if (!path || !ref) return;
+    try {
+      editPath(path, serializePath(operation(parsePath(path.getAttribute("d") ?? ""), ref)), label);
+    } catch (error) {
+      showError(error);
+    }
+  }
+
+  /** Replaces a basic shape by an equivalent path, keeping all other attributes. */
+  function convertToPath() {
+    const element = selected();
+    const d = element && shapeToPathData(element);
+    if (!element || !d) return;
+    const path = document.createElementNS(SVG_NAMESPACE, "path");
+    const geometry = GEOMETRY_ATTRIBUTES[element.localName] ?? [];
+    for (const attribute of Array.from(element.attributes)) {
+      if (!geometry.includes(attribute.name)) path.setAttribute(attribute.name, attribute.value);
+    }
+    path.setAttribute("d", d);
+    execute(new ReplaceElementCommand(element, path, "In Pfad umgewandelt"));
+    setSelected(path);
+  }
+
+  const canConvert = () => {
+    void revision();
+    const element = selected();
+    return element !== null && element.localName in GEOMETRY_ATTRIBUTES;
+  };
 
   function insertSymbol(symbol: SymbolDefinition) {
     setDialog(null);
@@ -464,11 +527,42 @@ export function App() {
           onResized={(element, changes) => execute(new SetAttributesCommand(element, changes, "Größe ändern"))}
           onCreate={createShape}
           onReady={(api) => (canvas = api)}
+          onCreatePath={createPath}
+          onPathEdited={editPath}
+          onToolChange={setTool}
+          activeNode={activeNode()}
+          onActiveNode={setActiveNode}
         />
       </main>
 
       <aside class="sidebar right">
         <h2>Eigenschaften</h2>
+        <Show when={tool() === "node" && selected()?.localName === "path"}>
+          <div class="node-tools">
+            <span class="prop-label">Knoten</span>
+            <Show when={activeNode()} fallback={<p class="hint">Knoten anklicken und ziehen; Doppelklick auf den Umriss fügt einen ein. Alt beim Ziehen eines Griffs: Ecke.</p>}>
+              <div class="arrange-row">
+                <button onClick={() => editActiveNode(smoothNode, "Knoten glätten")} title="Knoten glätten">Glatt</button>
+                <button onClick={() => editActiveNode(cornerNode, "Ecke")} title="Griffe einziehen: Ecke">Ecke</button>
+                <button
+                  class="danger"
+                  title="Knoten löschen (Entf)"
+                  onClick={() => {
+                    editActiveNode(deleteNode, "Knoten löschen");
+                    setActiveNode(null);
+                  }}
+                >
+                  Löschen
+                </button>
+              </div>
+            </Show>
+          </div>
+        </Show>
+        <Show when={canConvert()}>
+          <button class="wide-button" title="Für Knotenbearbeitung in einen Pfad umwandeln" onClick={convertToPath}>
+            In Pfad umwandeln
+          </button>
+        </Show>
         <Show when={session() && selected()} keyed fallback={<p class="hint">Ein Element im Bild oder in den Ebenen anklicken.</p>}>
           <PropertiesPanel
             element={selected()!}

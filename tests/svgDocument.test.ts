@@ -73,6 +73,16 @@ describe("SvgDocument", () => {
     expect(doc.serialize()).toBe(source);
   });
 
+  it("leaves drawing previews out of the saved file", () => {
+    const source = fixture("shield-icon.svg");
+    const doc = SvgDocument.parse(source);
+    const preview = document.createElementNS(SVG_NAMESPACE, "path");
+    preview.setAttribute("data-sg-preview", "");
+    doc.root.appendChild(preview);
+    expect(doc.serialize()).toBe(source);
+    expect(doc.root.contains(preview)).toBe(true);
+  });
+
   it("ignores editor-only attributes when saving", () => {
     const source = fixture("shield-icon.svg");
     const doc = SvgDocument.parse(source);

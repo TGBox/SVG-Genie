@@ -170,3 +170,20 @@ export class MoveElementCommand implements Command {
 export function canMoveInto(element: Element, parent: Element): boolean {
   return element !== parent && !element.contains(parent);
 }
+
+/** Swaps an element for another one at the same place (e.g. a shape for an equivalent path). */
+export class ReplaceElementCommand implements Command {
+  constructor(
+    private readonly oldElement: Element,
+    private readonly newElement: Element,
+    readonly label: string,
+  ) {}
+
+  apply(): void {
+    this.oldElement.replaceWith(this.newElement);
+  }
+
+  revert(): void {
+    this.newElement.replaceWith(this.oldElement);
+  }
+}

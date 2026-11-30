@@ -621,3 +621,53 @@ input[type="color"]:disabled {
   flex: 1;
   padding: 4px 0;
 }
+
+/* Node editing */
+.node-overlay {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  overflow: visible;
+}
+
+.path-node,
+.bezier-handle {
+  pointer-events: all;
+  cursor: move;
+}
+
+.path-node {
+  fill: #fff;
+  stroke: var(--accent);
+  stroke-width: 1.5;
+}
+
+.path-node.active {
+  fill: var(--accent);
+  stroke: #fff;
+}
+
+.bezier-handle {
+  fill: var(--accent);
+  stroke: #fff;
+  stroke-width: 1;
+}
+
+.handle-line {
+  stroke: var(--accent);
+  stroke-width: 1;
+  opacity: 0.8;
+}
+
+.node-tools {
+  margin-bottom: 12px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border);
+}
+
+.wide-button {
+  width: 100%;
+  margin-bottom: 12px;
+}
