@@ -210,6 +210,10 @@ input[type="color"]:disabled {
   background: color-mix(in srgb, var(--accent) 25%, transparent);
 }
 
+.layer-row.extra {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+
 .layer-row.dragging {
   opacity: 0.4;
 }
@@ -620,4 +624,72 @@ input[type="color"]:disabled {
 .arrange-row button {
   flex: 1;
   padding: 4px 0;
+}
+
+/* Node editing */
+.node-overlay {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  overflow: visible;
+}
+
+.path-node,
+.bezier-handle {
+  pointer-events: all;
+  cursor: move;
+}
+
+.path-node {
+  fill: #fff;
+  stroke: var(--accent);
+  stroke-width: 1.5;
+}
+
+.path-node.active {
+  fill: var(--accent);
+  stroke: #fff;
+}
+
+.bezier-handle {
+  fill: var(--accent);
+  stroke: #fff;
+  stroke-width: 1;
+}
+
+.handle-line {
+  stroke: var(--accent);
+  stroke-width: 1;
+  opacity: 0.8;
+}
+
+.node-tools {
+  margin-bottom: 12px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border);
+}
+
+.wide-button {
+  width: 100%;
+  margin-bottom: 12px;
+}
+
+.selection-box.extra {
+  outline-style: dashed;
+}
+
+.viewport.fill-tool {
+  cursor: cell;
+}
+
+.geometry-tools {
+  margin-bottom: 12px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border);
+}
+
+.geometry-tools .arrange-row + .arrange-row {
+  margin-top: 6px;
 }

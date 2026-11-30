@@ -1,8 +1,16 @@
 # Changelog
 
+## SemVer v0.6.0
+
+- 2026-11-30 (163ff25): feat: Geometrie – boolesche Operationen, Striche verbinden, Farbeimer (Stufe 4)
+
+## SemVer v0.5.0
+
+- 2026-11-30 (e7a2909): feat: Zeichenstift, Freihand und Knotenwerkzeug (Stufe 3)
+
 ## SemVer v0.4.0
 
-- 2026-11-30 (b3e62a4): Merge branch 'claude-home'
+- 2026-11-30 (d1adf8f): Merge branch 'claude-home'
 - 2026-11-30 (c5fc7d0): feat: claude progression at home that might diverge from the main branch too much
 - 2026-11-30 (ef7c599): Merge pull request #2 from TGBox/develop
 - 2026-11-30 (3ea18dc): fix: fix app not loading SVG file correctly

@@ -1,4 +1,8 @@
 import { createEffect, createSignal, For, onCleanup, onMount, Show } from "solid-js";
+import { nearestSegment, splitSegment, type NodeRef } from "../core/nodeEdit";
+import { penPathData, simplifyPolyline, smoothPathData, type PenNode } from "../core/pathBuild";
+import { parsePath, serializePath } from "../core/pathData";
+import { NodeOverlay } from "./NodeOverlay";
 import { HANDLES, resizeBox, resizeGeometry, scaleTransform, type Box, type Handle } from "../core/resize";
 import { shapeFromDrag, type DrawTool, type NewShapeStyle, type Point, type ShapeSpec, type Tool } from "../core/shapes";
 import { SVG_NAMESPACE } from "../core/svgDocument";
@@ -34,13 +38,25 @@ interface CanvasProps {
   newShapeStyle: NewShapeStyle;
   insertPosition: () => InsertPosition | null;
   defaultFontSize: () => number;
-  onSelect: (element: Element | null) => void;
+  /** `additive` (Shift+click) adds the element to or removes it from the multi-selection. */
+  onSelect: (element: Element | null, additive?: boolean) => void;
+  /** Further selected elements besides `selected` (multi-selection). */
+  extraSelected: readonly Element[];
+  /** Fill tool: a click at `point` (root coordinates). */
+  onFillAt: (point: Point) => void;
   /** A finished move of `element` by (dx, dy) in its parent's coordinates. */
   onMoved: (element: Element, dx: number, dy: number) => void;
   /** A finished resize: the attributes to set (null removes). */
   onResized: (element: Element, changes: Map<string, string | null>) => void;
   onCreate: (spec: ShapeSpec, position: InsertPosition) => void;
   onReady: (api: CanvasApi) => void;
+  /** A path drawn with the pen or freehand tool, in the coordinates of `position.container`. */
+  onCreatePath: (d: string, closed: boolean, position: InsertPosition) => void;
+  /** New path data for the selected path after node editing. */
+  onPathEdited: (path: Element, d: string, label: string) => void;
+  onToolChange: (tool: Tool) => void;
+  activeNode: NodeRef | null;
+  onActiveNode: (ref: NodeRef | null) => void;
 }
 
 const SHADOW_CSS = `
@@ -51,6 +67,9 @@ const SHADOW_CSS = `
   [data-sg-preview] { pointer-events: none; }
 `;
 
+/** Distance in screen pixels within which a click hits the first pen node (closing the path). */
+const SNAP_DISTANCE = 8;
+
 const MIN_ZOOM = 0.05;
 const MAX_ZOOM = 256;
 /** Pointer travel (in screen pixels) below which a press counts as a click. */
@@ -60,6 +79,7 @@ type Gesture =
   | { kind: "pan"; last: Point }
   | { kind: "move"; element: Element; parent: Element; start: Point; origin: Point; transform: string | null; moved: boolean }
   | { kind: "draw"; tool: DrawTool; position: InsertPosition; start: Point; origin: Point; preview: Element; spec: ShapeSpec }
+  | { kind: "freehand"; position: InsertPosition; points: Point[]; preview: Element }
   | { kind: "resize"; element: Element; parent: Element; handle: Handle; from: Box; snapshot: Map<string, string | null>; changes: Map<string, string | null> | null };
 
 /** Attributes a resize may change; snapshotted so the preview can be undone. */
@@ -121,6 +141,7 @@ export function Canvas(props: CanvasProps) {
   const [gesture, setGesture] = createSignal<Gesture | null>(null);
   const [spaceHeld, setSpaceHeld] = createSignal(false);
   const [box, setBox] = createSignal<DOMRect | null>(null);
+  const [extraBoxes, setExtraBoxes] = createSignal<DOMRect[]>([]);
   /** Bumped while dragging so the selection box follows the element. */
   const [tick, setTick] = createSignal(0);
 
@@ -181,11 +202,14 @@ export function Canvas(props: CanvasProps) {
     void props.revision;
     void view();
     void tick();
-    const element = props.selected;
-    if (!element || !element.isConnected) return setBox(null);
-    const rect = element.getBoundingClientRect();
     const origin = viewport.getBoundingClientRect();
-    setBox(rect.width + rect.height > 0 ? new DOMRect(rect.x - origin.x, rect.y - origin.y, rect.width, rect.height) : null);
+    const measure = (element: Element | null) => {
+      if (!element || !element.isConnected) return null;
+      const rect = element.getBoundingClientRect();
+      return rect.width + rect.height > 0 ? new DOMRect(rect.x - origin.x, rect.y - origin.y, rect.width, rect.height) : null;
+    };
+    setBox(measure(props.selected));
+    setExtraBoxes(props.extraSelected.map(measure).filter((rect): rect is DOMRect => rect !== null));
   });
 
   function onWheel(event: WheelEvent) {
@@ -209,6 +233,10 @@ export function Canvas(props: CanvasProps) {
   }
 
   function startMove(event: PointerEvent, hit: Element | null) {
+    if (event.shiftKey) {
+      if (hit) props.onSelect(hit, true);
+      return;
+    }
     const selected = props.selected;
     // Pressing inside the selected group moves the whole group.
     const element = hit && selected && selected !== props.root && selected.contains(hit) ? selected : hit;
@@ -246,6 +274,103 @@ export function Canvas(props: CanvasProps) {
     setGesture({ kind: "draw", tool, position, start, origin: { x: event.clientX, y: event.clientY }, preview, spec });
   }
 
+  /** Pen tool: the path being built (nodes in the container's coordinates). */
+  interface PenState {
+    position: InsertPosition;
+    nodes: PenNode[];
+    preview: Element;
+    dragging: boolean;
+    pressOrigin: Point;
+  }
+  const [pen, setPen] = createSignal<PenState | null>(null);
+
+  function createPreview(position: InsertPosition): Element {
+    const preview = document.createElementNS(SVG_NAMESPACE, "path");
+    preview.setAttribute("data-sg-preview", "");
+    preview.setAttribute("fill", "none");
+    preview.setAttribute("stroke", "#4f9dff");
+    preview.setAttribute("stroke-width", "1.5");
+    preview.setAttribute("vector-effect", "non-scaling-stroke");
+    position.container.insertBefore(preview, position.before);
+    return preview;
+  }
+
+  function updatePenPreview(state: PenState, cursor: Point | null) {
+    const nodes = cursor && !state.dragging ? [...state.nodes, { point: cursor, handleIn: null, handleOut: null }] : state.nodes;
+    state.preview.setAttribute("d", penPathData(nodes, false) || "M0 0");
+  }
+
+  function cancelPen() {
+    pen()?.preview.remove();
+    setPen(null);
+  }
+
+  function finishPen(closed: boolean) {
+    const state = pen();
+    if (!state) return;
+    state.preview.remove();
+    setPen(null);
+    // A double-click adds the same point twice; drop such duplicates.
+    const tolerance = pixelSizeIn(state.position.container) * 2;
+    const nodes = state.nodes.filter((node, i) => i === 0 || Math.hypot(node.point.x - state.nodes[i - 1].point.x, node.point.y - state.nodes[i - 1].point.y) > tolerance || node.handleOut);
+    if (nodes.length < 2) return;
+    props.onCreatePath(penPathData(nodes, closed), closed && nodes.length > 2, state.position);
+  }
+
+  function penDown(event: PointerEvent) {
+    let state = pen();
+    if (!state) {
+      const position = props.insertPosition();
+      if (!position) return;
+      state = { position, nodes: [], preview: createPreview(position), dragging: false, pressOrigin: { x: 0, y: 0 } };
+    }
+    const point = toUser(state.position.container, event.clientX, event.clientY);
+    if (!point) return;
+    const first = state.nodes[0];
+    if (first && state.nodes.length > 1) {
+      const distance = Math.hypot(point.x - first.point.x, point.y - first.point.y) / pixelSizeIn(state.position.container);
+      if (distance < SNAP_DISTANCE) {
+        setPen(state);
+        finishPen(true);
+        return;
+      }
+    }
+    state.nodes = [...state.nodes, { point, handleIn: null, handleOut: null }];
+    state.dragging = true;
+    state.pressOrigin = { x: event.clientX, y: event.clientY };
+    updatePenPreview(state, null);
+    setPen({ ...state });
+  }
+
+  function penMove(event: PointerEvent) {
+    const state = pen();
+    if (!state) return;
+    const point = toUser(state.position.container, event.clientX, event.clientY);
+    if (!point) return;
+    if (state.dragging && Math.hypot(event.clientX - state.pressOrigin.x, event.clientY - state.pressOrigin.y) > CLICK_TOLERANCE) {
+      // Dragging pulls out symmetric handles: a smooth node.
+      const node = state.nodes.at(-1)!;
+      node.handleOut = point;
+      node.handleIn = { x: 2 * node.point.x - point.x, y: 2 * node.point.y - point.y };
+    }
+    updatePenPreview(state, point);
+  }
+
+  // Leaving the pen tool discards an unfinished path.
+  createEffect(() => {
+    if (props.tool !== "pen") cancelPen();
+  });
+
+  function startFreehand(event: PointerEvent) {
+    const position = props.insertPosition();
+    if (!position) return;
+    const point = toUser(position.container, event.clientX, event.clientY);
+    if (!point) return;
+    const preview = createPreview(position);
+    preview.setAttribute("d", `M${point.x} ${point.y}`);
+    setGesture({ kind: "freehand", position, points: [point], preview });
+  }
+
   function startResize(event: PointerEvent, handle: Handle) {
     const element = props.selected;
     const parent = element?.parentElement;
@@ -269,12 +394,27 @@ export function Canvas(props: CanvasProps) {
     if (event.button !== 0 || !props.root) return;
     viewport.setPointerCapture(event.pointerId);
     if (props.tool === "select") startMove(event, hitElement(event));
+    else if (props.tool === "node") props.onSelect(hitElement(event));
+    else if (props.tool === "pen") penDown(event);
+    else if (props.tool === "freehand") startFreehand(event);
+    else if (props.tool === "fill") {
+      const point = toUser(props.root, event.clientX, event.clientY);
+      if (point) props.onFillAt(point);
+    }
     else startDraw(event, props.tool);
   }
 
   function onPointerMove(event: PointerEvent) {
+    if (props.tool === "pen") penMove(event);
     const g = gesture();
     if (!g) return;
+    if (g.kind === "freehand") {
+      const point = toUser(g.position.container, event.clientX, event.clientY);
+      if (!point) return;
+      g.points.push(point);
+      g.preview.setAttribute("d", `${g.preview.getAttribute("d")} L${point.x} ${point.y}`);
+      return;
+    }
     if (g.kind === "pan") {
       const dx = event.clientX - g.last.x;
       const dy = event.clientY - g.last.y;
@@ -322,8 +462,13 @@ export function Canvas(props: CanvasProps) {
   }
 
   function onPointerUp(event: PointerEvent) {
+    const state = pen();
+    if (state?.dragging) setPen({ ...state, dragging: false });
     const g = gesture();
-    if (!g) return;
+    if (!g) {
+      if (state && viewport.hasPointerCapture(event.pointerId)) viewport.releasePointerCapture(event.pointerId);
+      return;
+    }
     if (viewport.hasPointerCapture(event.pointerId)) viewport.releasePointerCapture(event.pointerId);
     setGesture(null);
     if (g.kind === "move" && g.moved) {
@@ -335,10 +480,41 @@ export function Canvas(props: CanvasProps) {
     } else if (g.kind === "resize") {
       restoreAttributes(g.element, g.snapshot);
       if (g.changes) props.onResized(g.element, g.changes);
+    } else if (g.kind === "freehand") {
+      g.preview.remove();
+      const tolerance = 1.5 * pixelSizeIn(g.position.container);
+      const points = simplifyPolyline(g.points, tolerance);
+      if (points.length >= 2) props.onCreatePath(smoothPathData(points), false, g.position);
     } else if (g.kind === "draw") {
       g.preview.remove();
       const dragged = Math.hypot(event.clientX - g.origin.x, event.clientY - g.origin.y) > CLICK_TOLERANCE;
       if (dragged) props.onCreate(g.spec, g.position);
+    }
+  }
+
+  function onDoubleClick(event: MouseEvent) {
+    if (props.tool === "pen") {
+      finishPen(false);
+      return;
+    }
+    const selected = props.selected;
+    if (props.tool === "select" && selected?.localName === "path") {
+      props.onToolChange("node");
+      return;
+    }
+    if (props.tool !== "node" || selected?.localName !== "path") return;
+    // Double-click on the outline inserts a node there.
+    const point = toUser(selected, event.clientX, event.clientY);
+    if (!point) return;
+    try {
+      const subpaths = parsePath(selected.getAttribute("d") ?? "");
+      const hit = nearestSegment(subpaths, point);
+      if (hit && hit.distance / pixelSizeIn(selected) < SNAP_DISTANCE) {
+        props.onPathEdited(selected, serializePath(splitSegment(subpaths, hit.subpath, hit.segment, hit.t)), "Knoten einfügen");
+        props.onActiveNode({ subpath: hit.subpath, index: hit.segment + 1 });
+      }
+    } catch {
+      // Unreadable path data: nothing to edit.
     }
   }
 
@@ -356,6 +532,28 @@ export function Canvas(props: CanvasProps) {
     }
   };
   const onKeyUp = (event: KeyboardEvent) => event.code === "Space" && setSpaceHeld(false);
+  // Pen keys run in the capture phase, before the app's shortcuts (Escape, Backspace = delete).
+  const onPenKey = (event: KeyboardEvent) => {
+    const state = pen();
+    if (!state || isTyping(event)) return;
+    const handled =
+      event.key === "Enter" ? (finishPen(false), true)
+      : event.key === "Escape" ? (cancelPen(), true)
+      : event.key === "Backspace" || event.key === "Delete"
+        ? (() => {
+            state.nodes = state.nodes.slice(0, -1);
+            if (state.nodes.length === 0) cancelPen();
+            else updatePenPreview(state, null);
+            return true;
+          })()
+        : false;
+    if (handled) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    }
+  };
+  window.addEventListener("keydown", onPenKey, true);
+  onCleanup(() => window.removeEventListener("keydown", onPenKey, true));
   const onResize = () => props.root && fit();
   window.addEventListener("keydown", onKeyDown);
   window.addEventListener("keyup", onKeyUp);
@@ -373,7 +571,8 @@ export function Canvas(props: CanvasProps) {
       classList={{
         panning: gesture()?.kind === "pan",
         "space-held": spaceHeld(),
-        drawing: props.tool !== "select" && !spaceHeld(),
+        drawing: props.tool !== "select" && props.tool !== "node" && props.tool !== "fill" && !spaceHeld(),
+        "fill-tool": props.tool === "fill" && !spaceHeld(),
         "text-tool": props.tool === "text" && !spaceHeld(),
       }}
       onWheel={onWheel}
@@ -381,6 +580,7 @@ export function Canvas(props: CanvasProps) {
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
       onPointerCancel={onPointerUp}
+      onDblClick={onDoubleClick}
     >
       <div
         ref={host}
@@ -407,6 +607,23 @@ export function Canvas(props: CanvasProps) {
           </div>
         )}
       </Show>
+      <Show when={props.tool === "node" && props.selected?.localName === "path" && (props.selected as SVGPathElement)}>
+        {(path) => (
+          <NodeOverlay
+            path={path()}
+            viewport={viewport}
+            viewKey={[view(), props.revision, tick()]}
+            activeNode={props.activeNode}
+            onActiveNode={props.onActiveNode}
+            onEdit={(d, label) => props.onPathEdited(path(), d, label)}
+          />
+        )}
+      </Show>
+      <For each={extraBoxes()}>
+        {(rect) => (
+          <div class="selection-box extra" style={{ left: `${rect.x}px`, top: `${rect.y}px`, width: `${rect.width}px`, height: `${rect.height}px` }} />
+        )}
+      </For>
       <Show when={!props.root}>
         <div class="empty-hint">
           <p>SVG-Datei hierher ziehen</p>

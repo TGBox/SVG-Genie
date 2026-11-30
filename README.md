@@ -2,7 +2,7 @@
 
 Ein schneller, schlanker SVG-Editor für die alltäglichen Handgriffe: Farben ändern, Strichdicke und Strichart anpassen, Teile löschen. Ohne Ladezeiten, ohne Werbung.
 
-## Funktionen (v0.4.0)
+## Funktionen
 
 ## **Bearbeiten (Stufe 1)**
 
@@ -22,6 +22,22 @@ Ein schneller, schlanker SVG-Editor für die alltäglichen Handgriffe: Farben ä
 - Stil neuer Formen (Füllung, Strich, Dicke) in der Werkzeugleiste
 - Symbol-Bibliothek (★) mit 12 eingebauten Symbolen
 - Text: Inhalt, Schriftgröße, Schriftart, Schriftstärke; Positions- und Größenfelder für Rechteck, Kreis, Ellipse, Linie, Text
+
+## **Pfade (Stufe 3)**
+
+- Zeichenstift (P): Klicken setzt Ecken, Ziehen erzeugt Kurven mit Griffen; Klick auf den Startpunkt schließt den Pfad, Enter oder Doppelklick beendet ihn offen, Rücktaste nimmt den letzten Punkt zurück, Esc bricht ab
+- Freihand (F): Striche werden automatisch vereinfacht und geglättet
+- Knotenwerkzeug (N, oder Doppelklick auf einen Pfad): Knoten und Bézier-Griffe ziehen, glatte Knoten bleiben glatt (Alt: Ecke), Doppelklick auf den Umriss fügt Knoten ein, Entf löscht den gewählten Knoten, „Glatt“/„Ecke“ ändern den Knotentyp
+- „In Pfad umwandeln“ für Rechteck, Kreis, Ellipse, Linie, Polygon und Polylinie
+- Pfaddaten werden vollständig gelesen (alle SVG-Befehle, auch kompakte Schreibweisen) und beim Bearbeiten absolut geschrieben
+
+## **Geometrie (Stufe 4)**
+
+- Mehrfachauswahl mit Umschalt+Klick (im Bild und im Ebenenbaum)
+- Vereinigen, Differenz (unterste Form minus die übrigen), Schnittmenge, Ausschluss
+- „Striche verbinden“: Striche werden zu Flächen, alles Berührende wird ein einziger Pfad (auch einzeln nutzbar als „Strich in Pfad umwandeln“)
+- Farbeimer (K): füllt den geschlossenen Bereich unter dem Mauszeiger, der von Flächen und Strichen begrenzt wird, mit der Füllfarbe für neue Formen; die neue Fläche landet unter den begrenzenden Linien
+- Kurven werden für diese Operationen fein in Geradenstücke zerlegt; die Ergebnisse bestehen aus Geraden
 
 ## **Speichern und Export**
 
@@ -63,6 +79,8 @@ Rust-Tests: `cd src-tauri && cargo test`
 | Strg+S / Strg+Umschalt+S | Speichern / Speichern unter |
 | Strg+Z / Strg+Y | Rückgängig / Wiederholen |
 | V, R, E, L, T | Auswählen, Rechteck, Ellipse, Linie, Text |
+| P, F, N, K | Zeichenstift, Freihand, Knoten, Farbeimer |
+| Umschalt+Klick | Element zur Auswahl hinzufügen/entfernen |
 | Pfeiltasten (Umschalt) | Element um 1 (10) Einheiten verschieben |
 | Strg+D | Duplizieren |
 | Bild auf / Bild ab | Eine Ebene nach vorne / hinten |
@@ -74,11 +92,11 @@ Rust-Tests: `cd src-tauri && cargo test`
 ## Aufbau
 
 ```text
-src/core/        Logik ohne UI: Quelltext-Map, Attribut-Patches, Dokument, Style-Resolver, Befehle, Verlauf
+src/core/        Logik ohne UI: Quelltext-Map, Attribut-Patches, Dokument, Style-Resolver, Befehle, Verlauf, Pfade, Geometrie (Clipper)
 src/ui/          Solid-Komponenten: Canvas, Ebenenbaum, Eigenschaften, Dialoge, Symbole
 src/platform/    Dateizugriff (Tauri bzw. Browser-Fallback)
 src-tauri/       Rust-Backend: Datei-I/O mit Kodierung, ICO-Export
 tests/fixtures/  Echte SVG-Dateien als Testkorpus
 ```
 
-Das Projekt-Konzept steht im One-Pager (Roadmap: Stufe 3 Stift & Kurven, Stufe 4 Geometrie).
+Das Projekt-Konzept steht im One-Pager; alle vier Stufen der Roadmap sind umgesetzt.

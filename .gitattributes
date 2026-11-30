@@ -1,0 +1,3 @@
+# Testdateien muessen Byte fuer Byte erhalten bleiben (die Tests vergleichen exakte Bytes),
+# deshalb keine Zeilenende-Umwandlung beim Auschecken unter Windows.
+tests/fixtures/** -text

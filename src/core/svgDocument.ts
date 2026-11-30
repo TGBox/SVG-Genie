@@ -219,9 +219,20 @@ export class SvgDocument {
   lastSaveMode: "patch" | "full" | null = null;
 
   serialize(): string {
-    const patched = this.spans ? this.tryPatch(this.spans) : null;
-    this.lastSaveMode = patched === null ? "full" : "patch";
-    return patched ?? this.serializeFully();
+    // Temporary drawing previews (e.g. an unfinished pen path) are not part of the file.
+    const previews = Array.from(this.root.querySelectorAll(`[${EDITOR_ATTRIBUTE_PREFIX}preview]`)).map((element) => ({
+      element,
+      parent: element.parentNode!,
+      next: element.nextSibling,
+    }));
+    previews.forEach(({ element }) => element.remove());
+    try {
+      const patched = this.spans ? this.tryPatch(this.spans) : null;
+      this.lastSaveMode = patched === null ? "full" : "patch";
+      return patched ?? this.serializeFully();
+    } finally {
+      previews.forEach(({ element, parent, next }) => parent.insertBefore(element, next));
+    }
   }
 
   /**

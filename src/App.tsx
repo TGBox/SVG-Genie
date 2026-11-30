@@ -1,6 +1,14 @@
-import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show } from "solid-js";
 import { normalizeWithCanvas } from "./core/color";
-import { DeleteElementCommand, InsertElementCommand, MoveElementCommand, SetAttributesCommand } from "./core/commands";
+import { DeleteElementCommand, InsertElementCommand, MoveElementCommand, ReplaceElementCommand, SetAttributesCommand } from "./core/commands";
+import { cornerNode, deleteNode, smoothNode, type NodeRef } from "./core/nodeEdit";
+import { GEOMETRY_ATTRIBUTES, shapeToPathData } from "./core/pathBuild";
+import { parsePath, serializePath, type Subpath } from "./core/pathData";
+import type { BooleanOperation } from "./core/geometry";
+import type { OperationResult } from "./core/operations";
+
+/** Geometry (Clipper) is loaded on first use so it does not slow down the start. */
+const loadOperations = () => import("./core/operations");
 import { History, type Command } from "./core/history";
 import { niceNumber, type NewShapeStyle, type ShapeSpec, type Tool } from "./core/shapes";
 import { collectStyleRules, type StyleRule } from "./core/styleResolver";
@@ -50,6 +58,10 @@ const TOOLS: readonly { tool: Tool; icon: string; label: string; key: string }[]
   { tool: "ellipse", icon: "◯", label: "Ellipse (Umschalt: Kreis)", key: "E" },
   { tool: "line", icon: "╱", label: "Linie (Umschalt: 45°-Schritte)", key: "L" },
   { tool: "text", icon: "T", label: "Text", key: "T" },
+  { tool: "pen", icon: "✒", label: "Zeichenstift: Klicken = Ecke, Ziehen = Kurve, Enter/Doppelklick = fertig, Klick auf Startpunkt = schließen", key: "P" },
+  { tool: "freehand", icon: "✎", label: "Freihand", key: "F" },
+  { tool: "node", icon: "◇", label: "Knoten bearbeiten (Doppelklick auf Pfad: Knoten einfügen)", key: "N" },
+  { tool: "fill", icon: "🪣", label: "Farbeimer: geschlossenen Bereich mit der Füllfarbe füllen", key: "K" },
 ];
 
 /** Elements that can hold drawn shapes. */
@@ -69,7 +81,28 @@ export function App() {
   const [dialog, setDialog] = createSignal<"new" | "ico" | "symbols" | null>(null);
   /** The text element just created, whose text field should get the focus. */
   const [freshText, setFreshText] = createSignal<Element | null>(null);
+  /** The node selected in node-editing mode. */
+  const [activeNode, setActiveNode] = createSignal<NodeRef | null>(null);
   let canvas: CanvasApi | null = null;
+
+  /** Further selected elements (Shift+click), for geometry operations. */
+  const [extras, setExtras] = createSignal<Element[]>([]);
+  createEffect(on(selected, () => (setActiveNode(null), setExtras([])), { defer: true }));
+
+  /** Selects an element; with `additive`, toggles it in the multi-selection instead. */
+  function select(element: Element | null, additive = false) {
+    const primary = selected();
+    if (!additive || !element || !primary) return setSelected(element);
+    if (element === primary || element === session()?.doc.root) return;
+    setExtras((list) => (list.includes(element) ? list.filter((e) => e !== element) : [...list, element]));
+  }
+
+  /** All selected elements that are still in the document. */
+  const selection = () => {
+    void revision();
+    const primary = selected();
+    return primary ? [primary, ...extras()].filter((element) => element.isConnected || session()?.doc.root.contains(element)) : [];
+  };
 
   const bump = () => setRevision((r) => r + 1);
   const dirty = createMemo(() => {
@@ -199,6 +232,81 @@ export function App() {
       setTool("select");
     }
     insert(element, position, `${spec.tag === "text" ? "Text" : "Form"} eingefügt`);
+  }
+
+  /** Adds a pen or freehand path; open paths get a stroke so they stay visible. */
+  function createPath(d: string, closed: boolean, position: InsertPosition) {
+    const style = shapeStyle();
+    const path = document.createElementNS(SVG_NAMESPACE, "path");
+    path.setAttribute("d", d);
+    const strokeColor = style.stroke !== "none" ? style.stroke : closed ? "none" : style.fill === "none" ? "#000000" : style.fill;
+    path.setAttribute("fill", closed ? style.fill : "none");
+    if (strokeColor !== "none") {
+      path.setAttribute("stroke", strokeColor);
+      path.setAttribute("stroke-width", String(style.strokeWidth));
+      path.setAttribute("stroke-linecap", "round");
+      path.setAttribute("stroke-linejoin", "round");
+    }
+    insert(path, position, "Pfad gezeichnet");
+  }
+
+  function editPath(path: Element, d: string, label: string) {
+    execute(new SetAttributesCommand(path, new Map([["d", d]]), label));
+  }
+
+  /** Applies a node operation to the active node of the selected path. */
+  function editActiveNode(operation: (subpaths: Subpath[], ref: NodeRef) => Subpath[], label: string) {
+    const path = selected();
+    const ref = activeNode();
+    if (!path || !ref) return;
+    try {
+      editPath(path, serializePath(operation(parsePath(path.getAttribute("d") ?? ""), ref)), label);
+    } catch (error) {
+      showError(error);
+    }
+  }
+
+  /** Replaces a basic shape by an equivalent path, keeping all other attributes. */
+  function convertToPath() {
+    const element = selected();
+    const d = element && shapeToPathData(element);
+    if (!element || !d) return;
+    const path = document.createElementNS(SVG_NAMESPACE, "path");
+    const geometry = GEOMETRY_ATTRIBUTES[element.localName] ?? [];
+    for (const attribute of Array.from(element.attributes)) {
+      if (!geometry.includes(attribute.name)) path.setAttribute(attribute.name, attribute.value);
+    }
+    path.setAttribute("d", d);
+    execute(new ReplaceElementCommand(element, path, "In Pfad umgewandelt"));
+    setSelected(path);
+  }
+
+  const canConvert = () => {
+    void revision();
+    const element = selected();
+    return element !== null && element.localName in GEOMETRY_ATTRIBUTES;
+  };
+
+  /** Runs a geometry operation; the result replaces the sources and becomes the selection. */
+  async function runOperation(operation: (ops: Awaited<ReturnType<typeof loadOperations>>) => OperationResult) {
+    const ops = await loadOperations();
+    try {
+      const { path, command } = operation(ops);
+      execute(command);
+      setSelected(path);
+    } catch (error) {
+      if (error instanceof ops.OperationError) setStatus({ text: error.message, kind: "error" });
+      else showError(error);
+    }
+  }
+
+  const combine = (operation: BooleanOperation) => runOperation((ops) => ops.combineShapes(operation, selection()));
+
+  function fillAt(point: { x: number; y: number }) {
+    const root = session()?.doc.root;
+    if (!root) return;
+    const fill = shapeStyle().fill === "none" ? "#000000" : shapeStyle().fill;
+    void runOperation((ops) => ops.fillEnclosedArea(root, point, fill));
   }
 
   function insertSymbol(symbol: SymbolDefinition) {
@@ -441,8 +549,9 @@ export function App() {
             <LayerTree
               root={s().doc.root}
               selected={selected()}
+              extraSelected={extras()}
               revision={revision()}
-              onSelect={setSelected}
+              onSelect={select}
               onToggleHidden={toggleHidden}
               onMove={(element, parent, before) => moveElement(element, parent, before)}
             />
@@ -459,16 +568,67 @@ export function App() {
           newShapeStyle={shapeStyle()}
           insertPosition={insertPosition}
           defaultFontSize={() => unit() * 8}
-          onSelect={setSelected}
+          onSelect={select}
+          extraSelected={extras()}
+          onFillAt={fillAt}
           onMoved={moveSelected}
           onResized={(element, changes) => execute(new SetAttributesCommand(element, changes, "Größe ändern"))}
           onCreate={createShape}
           onReady={(api) => (canvas = api)}
+          onCreatePath={createPath}
+          onPathEdited={editPath}
+          onToolChange={setTool}
+          activeNode={activeNode()}
+          onActiveNode={setActiveNode}
         />
       </main>
 
       <aside class="sidebar right">
         <h2>Eigenschaften</h2>
+        <Show when={tool() === "node" && selected()?.localName === "path"}>
+          <div class="node-tools">
+            <span class="prop-label">Knoten</span>
+            <Show when={activeNode()} fallback={<p class="hint">Knoten anklicken und ziehen; Doppelklick auf den Umriss fügt einen ein. Alt beim Ziehen eines Griffs: Ecke.</p>}>
+              <div class="arrange-row">
+                <button onClick={() => editActiveNode(smoothNode, "Knoten glätten")} title="Knoten glätten">Glatt</button>
+                <button onClick={() => editActiveNode(cornerNode, "Ecke")} title="Griffe einziehen: Ecke">Ecke</button>
+                <button
+                  class="danger"
+                  title="Knoten löschen (Entf)"
+                  onClick={() => {
+                    editActiveNode(deleteNode, "Knoten löschen");
+                    setActiveNode(null);
+                  }}
+                >
+                  Löschen
+                </button>
+              </div>
+            </Show>
+          </div>
+        </Show>
+        <Show when={selection().length > 0 && tool() !== "node"}>
+          <div class="geometry-tools">
+            <span class="prop-label">
+              Geometrie{selection().length > 1 ? ` · ${selection().length} Elemente` : " · Umschalt+Klick für mehr"}
+            </span>
+            <div class="arrange-row">
+              <button disabled={selection().length < 2} title="Vereinigen: alle Flächen zu einer" onClick={() => combine("union")}>∪</button>
+              <button disabled={selection().length < 2} title="Differenz: unterste Form minus die übrigen" onClick={() => combine("difference")}>∖</button>
+              <button disabled={selection().length < 2} title="Schnittmenge: nur die gemeinsame Fläche" onClick={() => combine("intersection")}>∩</button>
+              <button disabled={selection().length < 2} title="Ausschluss: nur Flächen, die sich nicht überlappen" onClick={() => combine("exclusion")}>⊻</button>
+            </div>
+            <div class="arrange-row">
+              <button title="Striche in Flächen umwandeln und alles Berührende verbinden" onClick={() => runOperation((ops) => ops.joinStrokes(selection()))}>
+                Striche verbinden
+              </button>
+            </div>
+          </div>
+        </Show>
+        <Show when={canConvert()}>
+          <button class="wide-button" title="Für Knotenbearbeitung in einen Pfad umwandeln" onClick={convertToPath}>
+            In Pfad umwandeln
+          </button>
+        </Show>
         <Show when={session() && selected()} keyed fallback={<p class="hint">Ein Element im Bild oder in den Ebenen anklicken.</p>}>
           <PropertiesPanel
             element={selected()!}

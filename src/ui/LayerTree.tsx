@@ -11,7 +11,8 @@ interface LayerTreeProps {
   root: Element;
   selected: Element | null;
   revision: number;
-  onSelect: (element: Element) => void;
+  onSelect: (element: Element, additive: boolean) => void;
+  extraSelected: readonly Element[];
   onToggleHidden: (element: Element) => void;
   onMove: (element: Element, parent: Element, before: Node | null) => void;
 }
@@ -86,6 +87,7 @@ function LayerNode(props: LayerTreeProps & { element: Element; depth: number }) 
         class="layer-row"
         classList={{
           selected: props.selected === props.element,
+          extra: props.extraSelected.includes(props.element),
           hidden: hidden(),
           dragging: dragged() === props.element,
           "drop-before": zone() === "before",
@@ -102,7 +104,7 @@ function LayerNode(props: LayerTreeProps & { element: Element; depth: number }) 
         onDragEnd={() => (setDragged(null), setDropTarget(null))}
         onDragOver={onDragOver}
         onDrop={onDrop}
-        onClick={() => props.onSelect(props.element)}
+        onClick={(event) => props.onSelect(props.element, event.shiftKey)}
       >
         <button
           class="twisty"
