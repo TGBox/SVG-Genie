@@ -2,6 +2,7 @@ import { createMemo, createSignal, Index, onCleanup, onMount, Show } from "solid
 import { deleteNode, listNodes, moveHandle, moveNode, type HandleRef, type NodeRef } from "../core/nodeEdit";
 import { parsePath, serializePath, type Subpath } from "../core/pathData";
 import type { Point } from "../core/shapes";
+import { isTextEntry } from "./keyboard";
 
 /**
  * Shows the nodes and Bézier handles of the selected path on top of the canvas
@@ -95,7 +96,7 @@ export function NodeOverlay(props: NodeOverlayProps) {
 
   // Delete removes the active node. Capture phase, so the app does not delete the whole element.
   const onKeyDown = (event: KeyboardEvent) => {
-    const typing = event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement;
+    const typing = isTextEntry(event.target);
     const active = props.activeNode;
     const g = geometry();
     if (typing || !active || !g || (event.key !== "Delete" && event.key !== "Backspace")) return;

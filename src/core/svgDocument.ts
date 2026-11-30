@@ -4,7 +4,7 @@
  * turns the differences into minimal text patches on the source.
  */
 
-import { patchStartTag } from "./attrPatch";
+import { escapeAttributeValue, patchStartTag } from "./attrPatch";
 import { scanElements, SourceMapError, type ElementSpan } from "./sourceMap";
 
 /** Attributes with this prefix are editor-only view state and never saved. */
@@ -137,6 +137,15 @@ export function stripEditorAttributes(root: Element): void {
       if (attribute.name.startsWith(EDITOR_ATTRIBUTE_PREFIX)) element.removeAttribute(attribute.name);
     }
   }
+}
+
+/** The start tag of a new element, e.g. `<g transform="…">`. */
+function openTagOf(element: Element): string {
+  const attributes = Array.from(element.attributes)
+    .filter((attribute) => !attribute.name.startsWith(EDITOR_ATTRIBUTE_PREFIX) && !(attribute.name === "xmlns" && attribute.value === SVG_NAMESPACE))
+    .map((attribute) => ` ${attribute.name}="${escapeAttributeValue(attribute.value, '"')}"`)
+    .join("");
+  return `<${element.tagName}${attributes}>`;
 }
 
 /** Serializes a new element as markup without the redundant SVG namespace declaration. */
@@ -296,7 +305,7 @@ export class SvgDocument {
           visit(child, into);
           continue;
         }
-        const insertion = this.insertionFor(child, spans, stays, markupOf(child));
+        const insertion = this.insertionFor(child, spans, stays, (indent) => markupOf(child, indent));
         if (!insertion) throw new PatchImpossible();
         // Several elements at the same spot keep their document order.
         const sameSpot = insertions.get(insertion.from);
@@ -307,9 +316,17 @@ export class SvgDocument {
     };
 
     /** Markup for a new or moved element; moved ones keep their original text, with their own changes applied. */
-    const markupOf = (element: Element): string => {
+    const markupOf = (element: Element, indent: string): string => {
       const index = this.indexOf.get(element);
-      if (index === undefined || this.originals[index].parentIndex < 0) return serializeElement(element);
+      if (index === undefined) {
+        // A new element that holds other elements (e.g. a new group) is written one child per line;
+        // children that existed before keep their original text.
+        if (element.children.length === 0 || (element.textContent ?? "").trim() !== "" && element.localName === "text") return serializeElement(element);
+        const childIndent = indent + indentStep(this.source);
+        const children = Array.from(element.children).map((child) => "\n" + childIndent + markupOf(child, childIndent)).join("");
+        return `${openTagOf(element)}${children}\n${indent}</${element.tagName}>`;
+      }
+      if (this.originals[index].parentIndex < 0) return serializeElement(element);
       const span = spans[index];
       const inner: Edit[] = [];
       visit(element, inner);
@@ -325,7 +342,7 @@ export class SvgDocument {
       const childIndent = indent + indentStep(this.source);
       const content =
         element.children.length > 0
-          ? Array.from(element.children).map((child) => "\n" + childIndent + markupOf(child)).join("") + "\n" + indent
+          ? Array.from(element.children).map((child) => "\n" + childIndent + markupOf(child, childIndent)).join("") + "\n" + indent
           : escapeText(element.textContent ?? "");
       return { from: span.start, to: span.end, text: `${openTag}${content}</${span.name}>` };
     };
@@ -350,23 +367,30 @@ export class SvgDocument {
   }
 
   /** Where and how to insert a new element next to its nearest original siblings. */
-  private insertionFor(element: Element, spans: ElementSpan[], stays: (element: Element) => boolean, markup: string): Edit | null {
+  private insertionFor(
+    element: Element,
+    spans: ElementSpan[],
+    stays: (element: Element) => boolean,
+    markupAt: (indent: string) => string,
+  ): Edit | null {
     let previous = element.previousElementSibling;
     while (previous && !stays(previous)) previous = previous.previousElementSibling;
     if (previous) {
       const span = spans[this.indexOf.get(previous)!];
-      return { from: span.end, to: span.end, text: "\n" + indentationAt(this.source, span.start) + markup };
+      const indent = indentationAt(this.source, span.start);
+      return { from: span.end, to: span.end, text: "\n" + indent + markupAt(indent) };
     }
 
     let next = element.nextElementSibling;
     while (next && !stays(next)) next = next.nextElementSibling;
     if (next) {
       const span = spans[this.indexOf.get(next)!];
+      const indent = indentationAt(this.source, span.start);
       if (startsLine(this.source, span.start)) {
         const at = lineStartOf(this.source, span.start);
-        return { from: at, to: at, text: indentationAt(this.source, span.start) + markup + "\n" };
+        return { from: at, to: at, text: indent + markupAt(indent) + "\n" };
       }
-      return { from: span.start, to: span.start, text: markup + " " };
+      return { from: span.start, to: span.start, text: markupAt(indent) + " " };
     }
 
     const parentSpan = spans[this.indexOf.get(element.parentElement!)!];
@@ -375,9 +399,9 @@ export class SvgDocument {
     const childIndent = indent + indentStep(this.source);
     if (startsLine(this.source, parentSpan.endTagStart)) {
       const at = lineStartOf(this.source, parentSpan.endTagStart);
-      return { from: at, to: at, text: childIndent + markup + "\n" };
+      return { from: at, to: at, text: childIndent + markupAt(childIndent) + "\n" };
     }
-    return { from: parentSpan.endTagStart, to: parentSpan.endTagStart, text: "\n" + childIndent + markup + "\n" + indent };
+    return { from: parentSpan.endTagStart, to: parentSpan.endTagStart, text: "\n" + childIndent + markupAt(childIndent) + "\n" + indent };
   }
 
   /** Fallback: keeps the prolog (XML declaration, comments, DOCTYPE) and re-serializes the tree. */

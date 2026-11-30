@@ -8,12 +8,26 @@ Ein schneller, schlanker SVG-Editor für die alltäglichen Handgriffe: Farben ä
 
 - SVG öffnen (Dialog, Drag & Drop, „Öffnen mit…“), neue Datei mit Größen-Vorlagen
 - Zoomen (Mausrad) und Verschieben (Leertaste oder mittlere Maustaste + Ziehen), `0` passt ein
-- Auswahl per Klick im Bild oder im Ebenenbaum; Klick in eine ausgewählte Gruppe verschiebt die ganze Gruppe, „↑“ wählt das übergeordnete Element
+- Auswahl per Klick im Bild oder im Ebenenbaum, Umschalt+Klick für mehrere, Rahmen aufziehen wählt alle vollständig umschlossenen Formen; „↑“ wählt das übergeordnete Element
+- Farbe, Strich, Verschieben, Pfeiltasten, Duplizieren und Löschen wirken auf alle ausgewählten Elemente
+- Kopieren, Ausschneiden, Einfügen (Strg+C/X/V) als SVG-Text: funktioniert zwischen Dateien und mit anderen Programmen; Position, Gruppen-Transformationen und benutzte Verläufe kommen mit
+- Gruppieren (Strg+G) und Gruppierung aufheben (Strg+Umschalt+G), dabei bleiben Aussehen, Transformation und geerbter Stil erhalten
+- Drehen mit dem Drehgriff über der Auswahl (Umschalt: 15°-Schritte) oder um 90°, horizontal und vertikal spiegeln
+- Ausrichten (links, Mitte, rechts, oben, Mitte, unten) und gleichmäßig verteilen bei Mehrfachauswahl
+- Zoom: 1 = 100 %, 3 = auf die Auswahl, 0 = ganze Zeichnung
 - Füllung, Strich, Strichdicke, Strichart, Linienenden, Linienecken, Deckkraft; Herkunft jedes Werts sichtbar (Attribut, Inline-Stil, CSS-Regel, geerbt von …)
 - Verschieben per Ziehen oder Pfeiltasten (Umschalt: 10×), Duplizieren, Löschen, Ebenen nur in der Ansicht ausblenden
 - Größe ändern über 8 Ziehpunkte (Umschalt: Seitenverhältnis halten); Rechteck, Ellipse, Kreis, Linie und Bild bekommen direkt neue Maße, andere Elemente eine Skalierung
 - Ebenen per Drag & Drop umsortieren oder in Gruppen verschieben; Anordnen nach vorne/hinten
 - Rückgängig/Wiederholen
+
+## **Farben**
+
+- **Farben im Dokument** (links unten): alle verwendeten Farben mit Anzahl – aus Attributen, Inline-Stilen, CSS-Regeln und Verlaufsstopps, dazu Formen ohne Füllung („Standard“-Schwarz)
+- Klick auf das Farbfeld: Farbe **überall ersetzen** (ein Rückgängig-Schritt, auch in `<style>`-Regeln)
+- Klick auf die Zeile: alle Elemente mit dieser Farbe auswählen
+- **Pipette (D):** Klick auf ein Element überträgt seine Füllfarbe auf die Auswahl und auf neue Formen (Umschalt: Strichfarbe)
+- **Bildschirm-Pipette** (⌖ neben Füllung und Strich): Farbe von irgendwo auf dem Bildschirm aufnehmen, auch aus anderen Programmen
 
 ## **Zeichnen (Stufe 2)**
 
@@ -33,7 +47,6 @@ Ein schneller, schlanker SVG-Editor für die alltäglichen Handgriffe: Farben ä
 
 ## **Geometrie (Stufe 4)**
 
-- Mehrfachauswahl mit Umschalt+Klick (im Bild und im Ebenenbaum)
 - Vereinigen, Differenz (unterste Form minus die übrigen), Schnittmenge, Ausschluss
 - „Striche verbinden“: Striche werden zu Flächen, alles Berührende wird ein einziger Pfad (auch einzeln nutzbar als „Strich in Pfad umwandeln“)
 - Farbeimer (K): füllt den geschlossenen Bereich unter dem Mauszeiger, der von Flächen und Strichen begrenzt wird, mit der Füllfarbe für neue Formen; die neue Fläche landet unter den begrenzenden Linien
@@ -48,7 +61,7 @@ Ein schneller, schlanker SVG-Editor für die alltäglichen Handgriffe: Farben ä
 
 - **Frontend:** TypeScript (strict), [Solid](https://www.solidjs.com/), Vite
 - **Backend:** Rust, [Tauri 2](https://tauri.app/) (Datei-I/O, Kodierung, Dialoge)
-- **Tests:** Vitest (jsdom) und `cargo test`
+- **Tests:** Vitest (jsdom), Playwright (Oberfläche in Chromium) und `cargo test`
 - **CI/CD:** GitHub Actions
 
 ## Voraussetzungen (Windows)
@@ -63,12 +76,17 @@ Ein schneller, schlanker SVG-Editor für die alltäglichen Handgriffe: Farben ä
 npm install
 npm run app        # Desktop-App im Entwicklungsmodus (Tauri)
 npm run dev        # Nur die Oberfläche im Browser (ohne Dateisystem, Speichern = Download)
-npm test           # Frontend-Tests
+npm test           # Frontend-Tests (Vitest)
+npm run e2e        # Oberflächentests im Browser (Playwright; beim ersten Mal: npx playwright install chromium)
 npm run typecheck
 npm run app:build  # Installer bauen (NSIS/MSI) inkl. Dateizuordnung für .svg
 ```
 
 Rust-Tests: `cd src-tauri && cargo test`
+
+## Release
+
+Jeder Versions-Tag (`v*`, legen die Git-Hooks beim Commit an) startet nach `git push --follow-tags` den Workflow **Release**: Er baut auf Windows den Installer (`.msi` und `-setup.exe`) und legt einen Release-Entwurf auf GitHub an. Den Entwurf prüfen und veröffentlichen. Ein Testbuild ohne Tag lässt sich im Tab *Actions* über „Run workflow“ starten; die Installer liegen dann als Artefakt am Lauf.
 
 ## Tastenkürzel
 
@@ -79,15 +97,17 @@ Rust-Tests: `cd src-tauri && cargo test`
 | Strg+S / Strg+Umschalt+S | Speichern / Speichern unter |
 | Strg+Z / Strg+Y | Rückgängig / Wiederholen |
 | V, R, E, L, T | Auswählen, Rechteck, Ellipse, Linie, Text |
-| P, F, N, K | Zeichenstift, Freihand, Knoten, Farbeimer |
+| P, F, N, K, D | Zeichenstift, Freihand, Knoten, Farbeimer, Pipette |
 | Umschalt+Klick | Element zur Auswahl hinzufügen/entfernen |
 | Pfeiltasten (Umschalt) | Element um 1 (10) Einheiten verschieben |
+| Strg+C / Strg+X / Strg+V | Kopieren / Ausschneiden / Einfügen |
 | Strg+D | Duplizieren |
+| Strg+G / Strg+Umschalt+G | Gruppieren / Gruppierung aufheben |
 | Bild auf / Bild ab | Eine Ebene nach vorne / hinten |
 | Ende / Pos1 | Ganz nach vorne / hinten |
 | Entf | Ausgewähltes Element löschen |
 | Esc | Werkzeug beenden bzw. Auswahl aufheben |
-| 0 oder Strg+0 | Einpassen |
+| 0 / 1 / 3 | Einpassen / 100 % / Auswahl |
 
 ## Aufbau
 
@@ -97,6 +117,7 @@ src/ui/          Solid-Komponenten: Canvas, Ebenenbaum, Eigenschaften, Dialoge, 
 src/platform/    Dateizugriff (Tauri bzw. Browser-Fallback)
 src-tauri/       Rust-Backend: Datei-I/O mit Kodierung, ICO-Export
 tests/fixtures/  Echte SVG-Dateien als Testkorpus
+e2e/             Oberflächentests (Playwright)
 ```
 
-Das Projekt-Konzept steht im One-Pager; alle vier Stufen der Roadmap sind umgesetzt.
+Das Projekt-Konzept steht im One-Pager; alle vier Stufen der Roadmap sind umgesetzt, dazu das Farb-Paket.

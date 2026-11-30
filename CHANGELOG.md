@@ -1,8 +1,20 @@
 # Changelog
 
+## SemVer v0.9.0
+
+- 2026-11-30 (a8922ff): feat: OberflÃ¤chentests, Release-Workflow, einklappbares Panel
+
+## SemVer v0.8.0
+
+- 2026-11-30 (4ec148a): feat: Kopieren/EinfÃ¼gen, Gruppieren, Drehen, Ausrichten
+
+## SemVer v0.7.0
+
+- 2026-11-30 (0c4f442): feat: Farbpalette, Pipette und Mehrfachauswahl
+
 ## SemVer v0.6.0
 
-- 2026-11-30 (163ff25): feat: Geometrie – boolesche Operationen, Striche verbinden, Farbeimer (Stufe 4)
+- 2026-11-30 (81e2f91): feat: Geometrie â€“ boolesche Operationen, Striche verbinden, Farbeimer (Stufe 4)
 
 ## SemVer v0.5.0
 
