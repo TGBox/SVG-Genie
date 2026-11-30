@@ -4,7 +4,8 @@ Ein schneller, schlanker SVG-Editor für die alltäglichen Handgriffe: Farben ä
 
 ## Funktionen (v0.3.0)
 
-**Bearbeiten (Stufe 1)**
+## **Bearbeiten (Stufe 1)**
+
 - SVG öffnen (Dialog, Drag & Drop, „Öffnen mit…“), neue Datei mit Größen-Vorlagen
 - Zoomen (Mausrad) und Verschieben (Leertaste oder mittlere Maustaste + Ziehen), `0` passt ein
 - Auswahl per Klick im Bild oder im Ebenenbaum; Klick in eine ausgewählte Gruppe verschiebt die ganze Gruppe, „↑“ wählt das übergeordnete Element
@@ -12,14 +13,16 @@ Ein schneller, schlanker SVG-Editor für die alltäglichen Handgriffe: Farben ä
 - Verschieben per Ziehen oder Pfeiltasten (Umschalt: 10×), Duplizieren, Löschen, Ebenen nur in der Ansicht ausblenden
 - Rückgängig/Wiederholen
 
-**Zeichnen (Stufe 2)**
+## **Zeichnen (Stufe 2)**
+
 - Werkzeuge Rechteck (R), Ellipse (E), Linie (L), Text (T); Umschalt erzeugt Quadrat, Kreis oder 45°-Linien
 - Neue Formen landen in der ausgewählten Gruppe bzw. direkt über dem ausgewählten Element, auch in transformierten Gruppen an der richtigen Stelle
 - Stil neuer Formen (Füllung, Strich, Dicke) in der Werkzeugleiste
 - Symbol-Bibliothek (★) mit 12 eingebauten Symbolen
 - Text: Inhalt, Schriftgröße, Schriftart, Schriftstärke; Positions- und Größenfelder für Rechteck, Kreis, Ellipse, Linie, Text
 
-**Speichern und Export**
+## **Speichern und Export**
+
 - **Minimaler Diff:** geänderte Attribute, geänderter Text, gelöschte und neue Elemente werden gezielt im Quelltext geändert, alles andere bleibt Byte für Byte erhalten (inkl. Kodierung UTF-8, UTF-8 mit BOM, ISO-8859-1). Nur bei umsortierten Elementen wird die Datei neu formatiert.
 - **ICO-Export** (Rust/resvg) mit wählbaren Größen von 16 bis 256 px und Vorschau
 
@@ -66,7 +69,7 @@ Rust-Tests: `cd src-tauri && cargo test`
 
 ## Aufbau
 
-```
+```text
 src/core/        Logik ohne UI: Quelltext-Map, Attribut-Patches, Dokument, Style-Resolver, Befehle, Verlauf
 src/ui/          Solid-Komponenten: Canvas, Ebenenbaum, Eigenschaften, Dialoge, Symbole
 src/platform/    Dateizugriff (Tauri bzw. Browser-Fallback)
