@@ -9,6 +9,8 @@ import { SVG_NAMESPACE } from "../core/svgDocument";
 import { translateTransform } from "../core/transform";
 import { stageFallbackSize } from "../core/viewBox";
 import { isTextEntry } from "./keyboard";
+import type { Matrix } from "../core/flatten";
+import { prependMatrix, rotation } from "../core/transform";
 
 /**
  * Renders the live SVG tree inside a shadow root, so <style> blocks of the
@@ -24,6 +26,10 @@ export interface InsertPosition {
 
 export interface CanvasApi {
   fit(): void;
+  /** Zooms so that the elements fill the view. */
+  zoomToElements(elements: readonly Element[]): void;
+  /** 100 %, keeping the centre of the view. */
+  actualSize(): void;
   /** Centre of the visible area in the user coordinates of `container`. */
   visibleCenterIn(container: Element): Point | null;
   /** Size of one screen pixel in the user coordinates of `container`. */
@@ -51,6 +57,8 @@ interface CanvasProps {
   onSelectMany: (elements: Element[], additive: boolean) => void;
   /** Pipette: the element clicked; `stroke` when Shift was held. */
   onPick: (element: Element | null, stroke: boolean) => void;
+  /** A finished rotation: matrices per element, in each element's parent coordinates. */
+  onRotated: (rotations: { element: Element; matrix: Matrix }[]) => void;
   /** A finished resize: the attributes to set (null removes). */
   onResized: (element: Element, changes: Map<string, string | null>) => void;
   onCreate: (spec: ShapeSpec, position: InsertPosition) => void;
@@ -84,6 +92,7 @@ type Gesture =
   | { kind: "pan"; last: Point }
   | { kind: "move"; items: MoveItem[]; origin: Point; moved: boolean }
   | { kind: "marquee"; origin: Point; current: Point; additive: boolean }
+  | { kind: "rotate"; center: Point; startAngle: number; items: { element: Element; parent: Element; pivot: Point; transform: string | null }[]; angle: number }
   | { kind: "draw"; tool: DrawTool; position: InsertPosition; start: Point; origin: Point; preview: Element; spec: ShapeSpec }
   | { kind: "freehand"; position: InsertPosition; points: Point[]; preview: Element }
   | { kind: "resize"; element: Element; parent: Element; handle: Handle; from: Box; snapshot: Map<string, string | null>; changes: Map<string, string | null> | null };
@@ -170,8 +179,33 @@ export function Canvas(props: CanvasProps) {
     stage = document.createElement("div");
     stage.className = "stage";
     shadow.append(style, stage);
-    props.onReady({ fit, visibleCenterIn, pixelSizeIn });
+    props.onReady({ fit, visibleCenterIn, pixelSizeIn, zoomToElements, actualSize });
   });
+
+  function zoomToElements(elements: readonly Element[]) {
+    const rects = elements.map((element) => element.getBoundingClientRect()).filter((r) => r.width + r.height > 0);
+    if (rects.length === 0) return;
+    const left = Math.min(...rects.map((r) => r.left));
+    const top = Math.min(...rects.map((r) => r.top));
+    const right = Math.max(...rects.map((r) => r.right));
+    const bottom = Math.max(...rects.map((r) => r.bottom));
+    const origin = viewport.getBoundingClientRect();
+    const v = view();
+    // Artboard coordinates (before zoom) of the area to show.
+    const x = (left - origin.x - v.x) / v.zoom;
+    const y = (top - origin.y - v.y) / v.zoom;
+    const width = Math.max((right - left) / v.zoom, 1e-3);
+    const height = Math.max((bottom - top) / v.zoom, 1e-3);
+    const zoom = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, Math.min((viewport.clientWidth * 0.8) / width, (viewport.clientHeight * 0.8) / height)));
+    setView({ zoom, x: viewport.clientWidth / 2 - (x + width / 2) * zoom, y: viewport.clientHeight / 2 - (y + height / 2) * zoom });
+  }
+
+  function actualSize() {
+    const v = view();
+    const cx = viewport.clientWidth / 2;
+    const cy = viewport.clientHeight / 2;
+    setView({ zoom: 1, x: cx - (cx - v.x) / v.zoom, y: cy - (cy - v.y) / v.zoom });
+  }
 
   function fit() {
     if (!props.root) return;
@@ -409,6 +443,35 @@ export function Canvas(props: CanvasProps) {
     setGesture({ kind: "freehand", position, points: [point], preview });
   }
 
+  /** Union of the selection boxes (viewport coordinates). */
+  const selectionBounds = () => {
+    const rects = [box(), ...extraBoxes()].filter((r): r is DOMRect => r !== null);
+    if (rects.length === 0) return null;
+    const left = Math.min(...rects.map((r) => r.left));
+    const top = Math.min(...rects.map((r) => r.top));
+    return new DOMRect(left, top, Math.max(...rects.map((r) => r.right)) - left, Math.max(...rects.map((r) => r.bottom)) - top);
+  };
+
+  function startRotate(event: PointerEvent) {
+    const bounds = selectionBounds();
+    if (!bounds || event.button !== 0) return;
+    event.stopPropagation();
+    event.preventDefault();
+    const origin = viewport.getBoundingClientRect();
+    const center = { x: origin.x + bounds.x + bounds.width / 2, y: origin.y + bounds.y + bounds.height / 2 };
+    const selection = [props.selected, ...props.extraSelected].filter((e): e is Element => e !== null && e !== props.root);
+    const outermost = selection.filter((element) => !selection.some((other) => other !== element && other.contains(element)));
+    const items = outermost.flatMap((element) => {
+      const parent = element.parentElement;
+      const pivot = parent && toUser(parent, center.x, center.y);
+      return parent && pivot ? [{ element, parent, pivot, transform: element.getAttribute("transform") }] : [];
+    });
+    if (items.length === 0) return;
+    viewport.setPointerCapture(event.pointerId);
+    const startAngle = Math.atan2(event.clientY - center.y, event.clientX - center.x);
+    setGesture({ kind: "rotate", center, startAngle, items, angle: 0 });
+  }
+
   function startResize(event: PointerEvent, handle: Handle) {
     const element = props.selected;
     const parent = element?.parentElement;
@@ -459,6 +522,19 @@ export function Canvas(props: CanvasProps) {
       const dy = event.clientY - g.last.y;
       setGesture({ ...g, last: { x: event.clientX, y: event.clientY } });
       setView((v) => ({ ...v, x: v.x + dx, y: v.y + dy }));
+      return;
+    }
+    if (g.kind === "rotate") {
+      let angle = ((Math.atan2(event.clientY - g.center.y, event.clientX - g.center.x) - g.startAngle) * 180) / Math.PI;
+      // Shift snaps to 15° steps.
+      if (event.shiftKey) angle = Math.round(angle / 15) * 15;
+      for (const item of g.items) {
+        const transform = prependMatrix(item.transform, rotation(angle, item.pivot.x, item.pivot.y));
+        if (transform === null) item.element.removeAttribute("transform");
+        else item.element.setAttribute("transform", transform);
+      }
+      g.angle = angle;
+      setTick((t) => t + 1);
       return;
     }
     if (g.kind === "resize") {
@@ -514,6 +590,14 @@ export function Canvas(props: CanvasProps) {
     }
     if (viewport.hasPointerCapture(event.pointerId)) viewport.releasePointerCapture(event.pointerId);
     setGesture(null);
+    if (g.kind === "rotate") {
+      for (const item of g.items) {
+        if (item.transform === null) item.element.removeAttribute("transform");
+        else item.element.setAttribute("transform", item.transform);
+      }
+      if (Math.abs(g.angle) > 0.01) props.onRotated(g.items.map((item) => ({ element: item.element, matrix: rotation(g.angle, item.pivot.x, item.pivot.y) })));
+      return;
+    }
     if (g.kind === "marquee") {
       const dragged = Math.hypot(event.clientX - g.origin.x, event.clientY - g.origin.y) > CLICK_TOLERANCE;
       if (dragged) props.onSelectMany(elementsInFrame(g.origin, { x: event.clientX, y: event.clientY }), g.additive);
@@ -685,6 +769,16 @@ export function Canvas(props: CanvasProps) {
             />
           );
         }}
+      </Show>
+      <Show when={props.tool === "select" && gesture()?.kind !== "move" && props.selected !== props.root && selectionBounds()}>
+        {(bounds) => (
+          <div
+            class="rotate-handle"
+            title="Drehen (Umschalt: 15°-Schritte)"
+            style={{ left: `${bounds().x + bounds().width / 2}px`, top: `${bounds().y - 26}px` }}
+            onPointerDown={startRotate}
+          />
+        )}
       </Show>
       <For each={extraBoxes()}>
         {(rect) => (

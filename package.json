@@ -1,6 +1,6 @@
 {
   "name": "svg-genie",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "description": "Ein schneller, schlanker SVG-Editor (Tauri + TypeScript).",
   "author": "Daniel Rösch <daniel.roesch91@gmail.com>",
   "license": "MIT",

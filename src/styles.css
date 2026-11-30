@@ -779,3 +779,25 @@ input[type="color"]:disabled {
 button.pipette {
   padding: 2px 6px;
 }
+
+.rotate-handle {
+  position: absolute;
+  width: 12px;
+  height: 12px;
+  margin: -6px 0 0 -6px;
+  border-radius: 50%;
+  background: #fff;
+  border: 1.5px solid var(--accent);
+  cursor: grab;
+}
+
+.rotate-handle::after {
+  content: "";
+  position: absolute;
+  left: 4.5px;
+  top: 11px;
+  width: 1px;
+  height: 14px;
+  background: var(--accent);
+  pointer-events: none;
+}

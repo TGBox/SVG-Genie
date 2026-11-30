@@ -10,6 +10,11 @@ Ein schneller, schlanker SVG-Editor für die alltäglichen Handgriffe: Farben ä
 - Zoomen (Mausrad) und Verschieben (Leertaste oder mittlere Maustaste + Ziehen), `0` passt ein
 - Auswahl per Klick im Bild oder im Ebenenbaum, Umschalt+Klick für mehrere, Rahmen aufziehen wählt alle vollständig umschlossenen Formen; „↑“ wählt das übergeordnete Element
 - Farbe, Strich, Verschieben, Pfeiltasten, Duplizieren und Löschen wirken auf alle ausgewählten Elemente
+- Kopieren, Ausschneiden, Einfügen (Strg+C/X/V) als SVG-Text: funktioniert zwischen Dateien und mit anderen Programmen; Position, Gruppen-Transformationen und benutzte Verläufe kommen mit
+- Gruppieren (Strg+G) und Gruppierung aufheben (Strg+Umschalt+G), dabei bleiben Aussehen, Transformation und geerbter Stil erhalten
+- Drehen mit dem Drehgriff über der Auswahl (Umschalt: 15°-Schritte) oder um 90°, horizontal und vertikal spiegeln
+- Ausrichten (links, Mitte, rechts, oben, Mitte, unten) und gleichmäßig verteilen bei Mehrfachauswahl
+- Zoom: 1 = 100 %, 3 = auf die Auswahl, 0 = ganze Zeichnung
 - Füllung, Strich, Strichdicke, Strichart, Linienenden, Linienecken, Deckkraft; Herkunft jedes Werts sichtbar (Attribut, Inline-Stil, CSS-Regel, geerbt von …)
 - Verschieben per Ziehen oder Pfeiltasten (Umschalt: 10×), Duplizieren, Löschen, Ebenen nur in der Ansicht ausblenden
 - Größe ändern über 8 Ziehpunkte (Umschalt: Seitenverhältnis halten); Rechteck, Ellipse, Kreis, Linie und Bild bekommen direkt neue Maße, andere Elemente eine Skalierung
@@ -90,12 +95,14 @@ Rust-Tests: `cd src-tauri && cargo test`
 | P, F, N, K, D | Zeichenstift, Freihand, Knoten, Farbeimer, Pipette |
 | Umschalt+Klick | Element zur Auswahl hinzufügen/entfernen |
 | Pfeiltasten (Umschalt) | Element um 1 (10) Einheiten verschieben |
+| Strg+C / Strg+X / Strg+V | Kopieren / Ausschneiden / Einfügen |
 | Strg+D | Duplizieren |
+| Strg+G / Strg+Umschalt+G | Gruppieren / Gruppierung aufheben |
 | Bild auf / Bild ab | Eine Ebene nach vorne / hinten |
 | Ende / Pos1 | Ganz nach vorne / hinten |
 | Entf | Ausgewähltes Element löschen |
 | Esc | Werkzeug beenden bzw. Auswahl aufheben |
-| 0 oder Strg+0 | Einpassen |
+| 0 / 1 / 3 | Einpassen / 100 % / Auswahl |
 
 ## Aufbau
 

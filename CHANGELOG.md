@@ -1,8 +1,12 @@
 # Changelog
 
+## SemVer v0.8.0
+
+- 2026-11-30 (1f8111b): feat: Kopieren/Einfügen, Gruppieren, Drehen, Ausrichten
+
 ## SemVer v0.7.0
 
-- 2026-11-30 (17b2dfd): feat: Farbpalette, Pipette und Mehrfachauswahl
+- 2026-11-30 (0c4f442): feat: Farbpalette, Pipette und Mehrfachauswahl
 
 ## SemVer v0.6.0
 
