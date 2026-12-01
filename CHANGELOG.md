@@ -1,8 +1,13 @@
 # Changelog
 
+## SemVer v0.9.1
+
+- 2026-12-01 (a4b86e8): fix: Tauri-Versionen angleichen, damit der Release-Build lÃ¤uft
+
 ## SemVer v0.9.0
 
-- 2026-11-30 (a8922ff): feat: OberflÃ¤chentests, Release-Workflow, einklappbares Panel
+- 2026-11-30 (ffcbdcb): Merge pull request #4 from TGBox/develop
+- 2026-11-30 (38d3698): feat: OberflÃ¤chentests, Release-Workflow, einklappbares Panel
 
 ## SemVer v0.8.0
 
@@ -14,6 +19,7 @@
 
 ## SemVer v0.6.0
 
+- 2026-11-30 (8095e8e): Merge pull request #3 from TGBox/develop
 - 2026-11-30 (81e2f91): feat: Geometrie â€“ boolesche Operationen, Striche verbinden, Farbeimer (Stufe 4)
 
 ## SemVer v0.5.0
