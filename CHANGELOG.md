@@ -2,7 +2,8 @@
 
 ## SemVer v0.9.1
 
-- 2026-12-01 (a4b86e8): fix: Tauri-Versionen angleichen, damit der Release-Build lÃ¤uft
+- 2026-12-02 (cf9b223): fix: hooks
+- 2026-12-01 (f32b6c0): fix: Tauri-Versionen angleichen, damit der Release-Build lÃ¤uft
 
 ## SemVer v0.9.0
 
